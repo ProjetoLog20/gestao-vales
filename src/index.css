@@ -1,0 +1,96 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    /* Página — azul-acinzentado suave, cards brancos ficam em relevo */
+    --background: 216 20% 93%;
+    --foreground: 222 45% 10%;
+
+    --card: 0 0% 100%;
+    --card-foreground: 222 45% 10%;
+
+    --popover: 0 0% 100%;
+    --popover-foreground: 222 45% 10%;
+
+    --primary: 221.2 83.2% 53.3%;
+    --primary-foreground: 210 40% 98%;
+
+    --secondary: 210 30% 90%;
+    --secondary-foreground: 222 45% 15%;
+
+    --muted: 210 25% 89%;
+    --muted-foreground: 215 16% 45%;
+
+    --accent: 210 25% 87%;
+    --accent-foreground: 222 45% 15%;
+
+    --destructive: 0 84.2% 60.2%;
+    --destructive-foreground: 210 40% 98%;
+
+    --border: 214 25% 85%;
+    --input: 214 25% 85%;
+    --ring: 221.2 83.2% 53.3%;
+    --radius: 0.5rem;
+
+    /* Sidebar escura no light mode */
+    --sidebar: 222 45% 17%;
+    --sidebar-foreground: 215 25% 70%;
+    --sidebar-accent: 222 45% 24%;
+    --sidebar-accent-foreground: 210 30% 92%;
+    --sidebar-active: 221.2 83.2% 53.3%;
+    --sidebar-active-foreground: 210 40% 98%;
+    --sidebar-border: 222 45% 24%;
+  }
+
+  .dark {
+    /* Fundo: navy-slate profundo — não preto puro */
+    --background: 224 22% 11%;
+    --foreground: 210 28% 90%;
+
+    --card: 224 22% 15%;
+    --card-foreground: 210 28% 90%;
+
+    --popover: 224 22% 15%;
+    --popover-foreground: 210 28% 90%;
+
+    --primary: 217.2 91.2% 62%;
+    --primary-foreground: 222 47% 11%;
+
+    --secondary: 224 22% 20%;
+    --secondary-foreground: 210 28% 90%;
+
+    --muted: 224 22% 19%;
+    --muted-foreground: 215 18% 55%;
+
+    --accent: 224 22% 22%;
+    --accent-foreground: 210 28% 90%;
+
+    --destructive: 0 62% 45%;
+    --destructive-foreground: 210 40% 98%;
+
+    --border: 224 22% 23%;
+    --input: 224 22% 23%;
+    --ring: 217.2 91.2% 62%;
+
+    /* Sidebar mais escura que o fundo para diferenciar */
+    --sidebar: 224 30% 8%;
+    --sidebar-foreground: 215 18% 58%;
+    --sidebar-accent: 224 22% 17%;
+    --sidebar-accent-foreground: 210 28% 90%;
+    --sidebar-active: 217.2 91.2% 62%;
+    --sidebar-active-foreground: 222 47% 11%;
+    --sidebar-border: 224 22% 18%;
+  }
+}
+
+@layer base {
+  * {
+    @apply border-border;
+  }
+  body {
+    @apply bg-background text-foreground;
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', sans-serif;
+  }
+}
