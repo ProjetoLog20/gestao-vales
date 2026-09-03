@@ -1,9 +1,13 @@
 import { useCallback, useEffect, useState } from 'react'
-import { db } from '@/lib/db'
+import { collection, getDocs, query, where } from 'firebase/firestore'
+import { db } from '@/lib/firebase'
+import { fetchPrazos } from '@/lib/db'
 import { PAGE_SIZE } from '@/lib/constants'
 import { linhaAbonada, abonoAgregado, resumirAcoes } from '@/lib/vale-abono'
 import { addDiasISO } from '@/lib/utils'
-import type { Vale, ValesFilter, MapaResumo } from '@/types'
+import type { Vale, ValesFilter, MapaResumo, Role } from '@/types'
+
+const valesCol = collection(db, 'vales')
 
 // Filtra pelo MAPA inteiro (grupo de linhas), não linha a linha — importante
 // pros campos que podem variar entre os itens de um mesmo mapa (status
@@ -62,8 +66,20 @@ function toMapaResumo(linhas: Vale[], prazosPorUnidade: Map<string, number>): Ma
   }
 }
 
-export async function fetchMapasResumo(filters: ValesFilter): Promise<MapaResumo[]> {
-  const [todas, prazos] = await Promise.all([db.vales.toArray(), db.prazos.toArray()])
+// Quem chama precisa dizer role/unidade — um usuário "unidade" só pode
+// consultar os vales da própria unidade (a query já vem restrita a isso, e
+// as Regras de Segurança do Firestore barram qualquer tentativa de ler fora
+// dali mesmo que o app tentasse — ver firestore.rules). Admin vê tudo.
+export async function fetchMapasResumo(
+  filters: ValesFilter,
+  caller: { role: Role; unidade: string | null },
+): Promise<MapaResumo[]> {
+  const valesQuery = caller.role === 'admin'
+    ? valesCol
+    : query(valesCol, where('unidade', '==', caller.unidade ?? ''))
+
+  const [valesSnap, prazos] = await Promise.all([getDocs(valesQuery), fetchPrazos()])
+  const todas = valesSnap.docs.map(d => ({ id: d.id, ...d.data() }) as Vale)
   const prazosPorUnidade = new Map(prazos.map(p => [p.unidade, p.prazoDias]))
 
   const porMapa = new Map<string, Vale[]>()
@@ -80,7 +96,7 @@ export async function fetchMapasResumo(filters: ValesFilter): Promise<MapaResumo
   return resumos.sort((a, b) => (b.data ?? '').localeCompare(a.data ?? ''))
 }
 
-export function useVales(filters: ValesFilter, page: number) {
+export function useVales(filters: ValesFilter, page: number, caller: { role: Role; unidade: string | null }) {
   const [data, setData] = useState<MapaResumo[]>([])
   const [total, setTotal] = useState(0)
   const [loading, setLoading] = useState(true)
@@ -90,7 +106,7 @@ export function useVales(filters: ValesFilter, page: number) {
     setLoading(true)
     setError(null)
     try {
-      const resumos = await fetchMapasResumo(filters)
+      const resumos = await fetchMapasResumo(filters, caller)
       setTotal(resumos.length)
       setData(resumos.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE))
     } catch (err) {
@@ -98,7 +114,8 @@ export function useVales(filters: ValesFilter, page: number) {
     } finally {
       setLoading(false)
     }
-  }, [filters, page])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [filters, page, caller.role, caller.unidade])
 
   useEffect(() => { fetch() }, [fetch])
 

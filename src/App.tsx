@@ -6,6 +6,7 @@ import { LoginPage } from '@/pages/LoginPage'
 import { ValesPage } from '@/pages/ValesPage'
 import { ImportacaoPage } from '@/pages/ImportacaoPage'
 import { ColaboradoresPage } from '@/pages/ColaboradoresPage'
+import { UsuariosPage } from '@/pages/UsuariosPage'
 
 export default function App() {
   return (
@@ -36,6 +37,14 @@ export default function App() {
               element={
                 <ProtectedRoute adminOnly>
                   <ColaboradoresPage />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="usuarios"
+              element={
+                <ProtectedRoute adminOnly>
+                  <UsuariosPage />
                 </ProtectedRoute>
               }
             />

@@ -1,12 +1,13 @@
 import { NavLink } from 'react-router-dom'
-import { Ticket, Upload, Users, ChevronLeft, ChevronRight } from 'lucide-react'
+import { Ticket, Upload, Users, UserCog, ChevronLeft, ChevronRight } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { useAuth } from '@/context/AuthContext'
 
 const navItems = [
-  { to: '/vales',         icon: Ticket, label: 'Gestão de Vales' },
-  { to: '/importacao',    icon: Upload, label: 'Importação',     adminOnly: true },
-  { to: '/colaboradores', icon: Users,  label: 'Colaboradores',  adminOnly: true },
+  { to: '/vales',         icon: Ticket,  label: 'Gestão de Vales' },
+  { to: '/importacao',    icon: Upload,  label: 'Importação',     adminOnly: true },
+  { to: '/colaboradores', icon: Users,   label: 'Colaboradores',  adminOnly: true },
+  { to: '/usuarios',      icon: UserCog, label: 'Usuários',       adminOnly: true },
 ]
 
 interface SidebarProps {
@@ -115,7 +116,7 @@ export function Sidebar({ open, onToggle }: SidebarProps) {
       {/* Rodapé */}
       <div className="border-t border-blue-800/30 dark:border-white/5 p-4 space-y-1">
         <p className="text-xs text-center text-blue-400/60 dark:text-gray-500">
-          Versão 0.1 · Local
+          Versão 0.1
         </p>
       </div>
     </aside>

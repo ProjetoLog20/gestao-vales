@@ -21,7 +21,7 @@ export function PrazosCadastro() {
   const [novoPrazo, setNovoPrazo] = useState('')
   const [salvando, setSalvando] = useState(false)
 
-  const [editingId, setEditingId] = useState<number | null>(null)
+  const [editingId, setEditingId] = useState<string | null>(null)
   const [editValor, setEditValor] = useState('')
 
   async function carregar() {

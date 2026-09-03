@@ -1,6 +1,7 @@
 import { useMemo } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { useVales } from '@/hooks/useVales'
+import { useAuth } from '@/context/AuthContext'
 import { ValesFilters } from '@/components/vales/ValesFilters'
 import { ValesTable } from '@/components/vales/ValesTable'
 import { TratativaPanel } from '@/components/vales/TratativaPanel'
@@ -53,7 +54,12 @@ export function ValesPage() {
   // Seleção é sempre por MAPA (chave estável — ver types/index.ts).
   const selectedMapa = searchParams.get('selected')
 
-  const { data, total, loading, refetch } = useVales(filters, page)
+  // Um usuário "unidade" só consulta os vales da própria unidade — a query
+  // já vem restrita a isso (e as Regras de Segurança do Firestore barram
+  // qualquer tentativa de ler fora dali, mesmo que o app tentasse). Só
+  // renderiza depois do ProtectedRoute garantir que `role` existe.
+  const { role, unidade } = useAuth()
+  const { data, total, loading, refetch } = useVales(filters, page, { role: role!, unidade })
 
   function handleFiltersChange(f: ValesFilter) {
     setSearchParams(filtersToParams(f, 0, null), { replace: true })

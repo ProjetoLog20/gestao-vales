@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useState } from 'react'
-import * as localAuth from '@/lib/local-auth'
+import * as authLib from '@/lib/auth'
 import type { AuthUser, Role } from '@/types'
 
 interface AuthContextValue {
@@ -18,20 +18,23 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [loading, setLoading] = useState(true)
 
   useEffect(() => {
-    localAuth.getSession().then(u => {
+    // onAuthStateChanged dispara uma vez já no início (com o estado atual —
+    // logado ou não) e de novo sempre que o login mudar/o token expirar.
+    const unsubscribe = authLib.onAuthStateChanged(u => {
       setUser(u)
       setLoading(false)
     })
+    return unsubscribe
   }, [])
 
   async function signIn(email: string, password: string) {
-    const { user: u, error } = await localAuth.signIn(email, password)
+    const { user: u, error } = await authLib.signIn(email, password)
     if (u) setUser(u)
     return { error }
   }
 
   async function signOut() {
-    await localAuth.signOut()
+    await authLib.signOut()
     setUser(null)
   }
 

@@ -23,7 +23,7 @@ export function LoginPage() {
     const { error } = await signIn(email, password)
     setLoading(false)
     if (error) {
-      setError('E-mail ou senha inválidos.')
+      setError(error.message)
     } else {
       navigate('/')
     }
@@ -136,7 +136,6 @@ export function LoginPage() {
           <div className="pt-6 border-t border-gray-700/50">
             <div className="text-center space-y-1">
               <p className="text-xs text-gray-500">© 2026 Gestão de Vales</p>
-              <p className="text-xs text-gray-600">Dados salvos localmente neste navegador</p>
             </div>
           </div>
         </CardContent>

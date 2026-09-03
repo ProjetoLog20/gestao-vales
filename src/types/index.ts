@@ -16,7 +16,7 @@ export type ValeStatus = 'pendente' | 'em_analise' | 'tratado' | 'absorvido' | '
 // Os nomes dos campos aqui são os que o resto do app usa; o mapeamento
 // para os cabeçalhos reais da planilha fica isolado em lib/xlsx-parser.ts.
 export interface Vale {
-  id?: number
+  id?: string
   vale: string
   // Unidade da AMBEV que emitiu o vale (coluna "UNB" da planilha, ex.:
   // "CRBS S/A – CDD Petropolis") — NÃO é a mesma coisa que AuthUser.unidade
@@ -60,7 +60,12 @@ export interface Vale {
   acaoTransportadora: string
   acao1Nivel: string
   titulo: string | null
-  importacaoId: number
+  importacaoId: string
+  // Posição original do item na planilha (0, 1, 2...) — o Firestore não tem
+  // ID autoincremento ordenável como o Dexie tinha, então isso é o que
+  // garante reabrir os itens de um mapa na mesma ordem em que vieram (ver
+  // fetchMapaGroup em lib/db.ts).
+  itemIndex: number
   criadoEm: string
 }
 
@@ -104,7 +109,7 @@ export interface MapaResumo {
 // manual (tela dentro de Importação) porque cada unidade pode ter um prazo
 // diferente e isso não vem em nenhuma planilha.
 export interface Prazo {
-  id?: number
+  id?: string
   unidade: string // chave — mesmo valor de Vale.unidade
   prazoDias: number
   criadoEm: string
@@ -112,7 +117,7 @@ export interface Prazo {
 }
 
 export interface Importacao {
-  id?: number
+  id?: string
   arquivoNome: string
   totalLinhas: number
   ignoradas: number
@@ -123,8 +128,12 @@ export interface Importacao {
 // Um registro do histórico de tratativa de um mapa — criado toda vez que o
 // status muda e/ou alguém registra um follow-up.
 export interface Tratativa {
-  id?: number
+  id?: string
   mapa: string
+  // Copiado das linhas do mapa na hora de gravar — permite às Regras de
+  // Segurança do Firestore restringir por unidade sem precisar de outra
+  // consulta (ver firestore.rules).
+  unidade: string
   statusAnterior: ValeStatus
   statusNovo: ValeStatus
   observacao: string | null
@@ -137,8 +146,8 @@ export interface Tratativa {
 // relatório de vales (motorista/ajudante). De propósito só guarda essas 6
 // colunas (nada de endereço, admissão etc.) pra não inchar a base à toa.
 export interface Colaborador {
-  id?: number
-  matricula: string // MATR — chave estável do colaborador
+  id?: string
+  matricula: string // MATR — chave estável do colaborador (é o próprio ID do documento no Firestore)
   status: string // STATUS (Ativo/Inativo/... conforme vier do Promax)
   promax: string // PROMAX
   nome: string // COLABORADOR — o campo mais sujeito a correção manual
@@ -181,4 +190,18 @@ export interface AuthUser {
   email: string
   role: Role
   unidade: string | null
+}
+
+// Documento em usuarios/{uid} (uid = Firebase Auth) — é o que dá role/
+// unidade pra cada login (Firebase Auth sozinho não guarda campo
+// customizado) e o que as Regras de Segurança do Firestore consultam pra
+// autorizar o resto (ver firestore.rules). Só admin cria/edita (tela
+// Usuários — ver lib/criarUsuario.ts).
+export interface Usuario {
+  id: string // = Firebase Auth uid
+  nome: string
+  email: string
+  role: Role
+  unidade: string | null // null só faz sentido pra role='admin'
+  criadoEm: string
 }

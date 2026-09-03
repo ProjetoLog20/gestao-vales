@@ -35,7 +35,7 @@ export function ColaboradoresTable({ data, total, page, loading, onPageChange, o
   const { toast } = useToast()
   const totalPages = Math.ceil(total / PAGE_SIZE)
   const { tableElRef, bodyScrollRef, topScrollRef, scrollWidth, handleTopScroll, handleBodyScroll } = useMirroredScroll()
-  const [editingId, setEditingId] = useState<number | null>(null)
+  const [editingId, setEditingId] = useState<string | null>(null)
   const [edit, setEdit] = useState<EditState | null>(null)
   const [salvando, setSalvando] = useState(false)
 
@@ -49,7 +49,7 @@ export function ColaboradoresTable({ data, total, page, loading, onPageChange, o
     setEdit(null)
   }
 
-  async function saveEdit(id: number) {
+  async function saveEdit(id: string) {
     if (!edit) return
     if (!edit.nome.trim()) {
       toast({ title: 'Nome não pode ficar em branco', variant: 'destructive' })
