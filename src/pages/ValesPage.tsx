@@ -1,10 +1,12 @@
 import { useMemo } from 'react'
 import { useSearchParams } from 'react-router-dom'
+import { History, ListFilter } from 'lucide-react'
 import { useVales } from '@/hooks/useVales'
 import { useAuth } from '@/context/AuthContext'
 import { ValesFilters } from '@/components/vales/ValesFilters'
 import { ValesTable } from '@/components/vales/ValesTable'
 import { TratativaPanel } from '@/components/vales/TratativaPanel'
+import { Button } from '@/components/ui/button'
 import { Toaster } from '@/components/ui/toaster'
 import type { ValesFilter, ValeStatus } from '@/types'
 
@@ -22,7 +24,7 @@ function filtersFromParams(params: URLSearchParams): ValesFilter {
   return f
 }
 
-function filtersToParams(filters: ValesFilter, page: number, selected: string | null): URLSearchParams {
+function filtersToParams(filters: ValesFilter, page: number, selected: string | null, historico: boolean): URLSearchParams {
   const params = new URLSearchParams()
   if (filters.vale)      params.set('vale', filters.vale)
   if (filters.status)    params.set('status', filters.status)
@@ -34,6 +36,7 @@ function filtersToParams(filters: ValesFilter, page: number, selected: string | 
   filters.titulos?.forEach(t => params.append('titulo', t))
   if (page > 0)          params.set('page', String(page))
   if (selected)          params.set('selected', selected)
+  if (historico)         params.set('historico', '1')
   return params
 }
 
@@ -53,16 +56,22 @@ export function ValesPage() {
   const page = parseInt(searchParams.get('page') ?? '0', 10)
   // Seleção é sempre por MAPA (chave estável — ver types/index.ts).
   const selectedMapa = searchParams.get('selected')
+  // Por padrão só carrega os casos ainda em aberto (Pendente/Em Análise) —
+  // é bem mais leve (menos leitura no Firestore, ver README) e o que já foi
+  // tratado raramente precisa ser revisitado no dia a dia. "Ver histórico
+  // completo" troca pra ver tudo, inclusive já resolvido.
+  const verHistoricoCompleto = searchParams.get('historico') === '1'
 
   // Um usuário "unidade" só consulta os vales da própria unidade — a query
   // já vem restrita a isso (e as Regras de Segurança do Firestore barram
   // qualquer tentativa de ler fora dali, mesmo que o app tentasse). Só
   // renderiza depois do ProtectedRoute garantir que `role` existe.
   const { role, unidade } = useAuth()
-  const { data, total, loading, refetch } = useVales(filters, page, { role: role!, unidade })
+  const caller = useMemo(() => ({ role: role!, unidade }), [role, unidade])
+  const { data, total, loading, refetch } = useVales(filters, page, caller, { somenteAbertos: !verHistoricoCompleto })
 
   function handleFiltersChange(f: ValesFilter) {
-    setSearchParams(filtersToParams(f, 0, null), { replace: true })
+    setSearchParams(filtersToParams(f, 0, null, verHistoricoCompleto), { replace: true })
   }
 
   // Filtro de Título vem do checklist no botãozinho da própria coluna (ver
@@ -73,15 +82,19 @@ export function ValesPage() {
   }
 
   function handlePageChange(p: number) {
-    setSearchParams(filtersToParams(filters, p, selectedMapa), { replace: true })
+    setSearchParams(filtersToParams(filters, p, selectedMapa, verHistoricoCompleto), { replace: true })
   }
 
   function handleSelectMapa(mapa: string) {
-    setSearchParams(filtersToParams(filters, page, mapa), { replace: true })
+    setSearchParams(filtersToParams(filters, page, mapa, verHistoricoCompleto), { replace: true })
   }
 
   function handleCloseDetail() {
-    setSearchParams(filtersToParams(filters, page, null), { replace: true })
+    setSearchParams(filtersToParams(filters, page, null, verHistoricoCompleto), { replace: true })
+  }
+
+  function handleToggleHistorico() {
+    setSearchParams(filtersToParams(filters, 0, selectedMapa, !verHistoricoCompleto), { replace: true })
   }
 
   return (
@@ -97,13 +110,30 @@ export function ValesPage() {
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-3 bg-white/60 dark:bg-gray-800/60 backdrop-blur-xl rounded-2xl border border-gray-200/30 dark:border-gray-700/30 p-3 md:p-4 shadow-xl shadow-gray-200/20 dark:shadow-black/20">
-          <span className="text-sm text-gray-500 dark:text-gray-400">
-            {total} vale{total !== 1 ? 's' : ''} encontrado{total !== 1 ? 's' : ''}
-          </span>
-          <span className="text-sm text-gray-500 dark:text-gray-400">
-            <span className="hidden sm:inline">Mostrando {data.length} de {total}</span>
-            <span className="inline sm:hidden">{data.length}/{total}</span>
-          </span>
+          <div className="flex items-center gap-3">
+            <span className="text-sm text-gray-500 dark:text-gray-400">
+              {total} vale{total !== 1 ? 's' : ''} encontrado{total !== 1 ? 's' : ''}
+            </span>
+            {!verHistoricoCompleto && (
+              <span className="hidden sm:inline text-xs text-gray-400 dark:text-gray-500">(só em aberto)</span>
+            )}
+          </div>
+          <div className="flex items-center gap-3">
+            <span className="text-sm text-gray-500 dark:text-gray-400">
+              <span className="hidden sm:inline">Mostrando {data.length} de {total}</span>
+              <span className="inline sm:hidden">{data.length}/{total}</span>
+            </span>
+            <Button
+              onClick={handleToggleHistorico}
+              size="sm"
+              variant="outline"
+              className="h-8 gap-2 border-gray-200 dark:border-gray-700 hover:bg-gray-100 dark:hover:bg-gray-700/50"
+              title={verHistoricoCompleto ? 'Mostrar só Pendente/Em Análise' : 'Mostrar também os já tratados/absorvidos/abonados'}
+            >
+              {verHistoricoCompleto ? <ListFilter className="h-3.5 w-3.5" /> : <History className="h-3.5 w-3.5" />}
+              {verHistoricoCompleto ? 'Só em aberto' : 'Ver histórico completo'}
+            </Button>
+          </div>
         </div>
 
         <div className="flex flex-col lg:flex-row gap-6 items-start">
@@ -119,6 +149,7 @@ export function ValesPage() {
                 onSelectMapa={handleSelectMapa}
                 tituloFilter={filters.titulos ?? []}
                 onTituloFilterChange={handleTituloFilterChange}
+                caller={caller}
               />
             </div>
           </div>

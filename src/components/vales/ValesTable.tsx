@@ -11,7 +11,7 @@ import { PrazoBadge } from './PrazoBadge'
 import { cn, formatCurrency, formatDate } from '@/lib/utils'
 import { PAGE_SIZE } from '@/lib/constants'
 import { useMirroredScroll } from '@/hooks/useMirroredScroll'
-import type { MapaResumo } from '@/types'
+import type { MapaResumo, Role } from '@/types'
 
 interface ValesTableProps {
   data: MapaResumo[]
@@ -27,6 +27,9 @@ interface ValesTableProps {
   // vales/mapas, então isso serve pra achar tudo que compõe um boleto.
   tituloFilter: string[]
   onTituloFilterChange: (v: string[]) => void
+  // Repassado pro filtro de título escopar a busca pela unidade de quem
+  // está logado (ver TituloFilterButton.tsx).
+  caller: { role: Role; unidade: string | null }
 }
 
 // Colunas exibidas: Vale, Prazo, Status, Data, Mapa, Ajudante, Valor, Ação
@@ -53,7 +56,7 @@ const COLS = 10
 const HEAD_CLS = 'text-center h-7 py-1'
 const CELL_CLS = 'py-1'
 
-export function ValesTable({ data, total, page, loading, onPageChange, selectedMapa, onSelectMapa, tituloFilter, onTituloFilterChange }: ValesTableProps) {
+export function ValesTable({ data, total, page, loading, onPageChange, selectedMapa, onSelectMapa, tituloFilter, onTituloFilterChange, caller }: ValesTableProps) {
   const totalPages = Math.ceil(total / PAGE_SIZE)
   const { tableElRef, bodyScrollRef, topScrollRef, scrollWidth, handleTopScroll, handleBodyScroll } = useMirroredScroll()
 
@@ -77,7 +80,7 @@ export function ValesTable({ data, total, page, loading, onPageChange, selectedM
               <TableHead className={HEAD_CLS}>
                 <span className="inline-flex items-center justify-center gap-1">
                   Título
-                  <TituloFilterButton value={tituloFilter} onChange={onTituloFilterChange} />
+                  <TituloFilterButton value={tituloFilter} onChange={onTituloFilterChange} caller={caller} />
                 </span>
               </TableHead>
             </TableRow>

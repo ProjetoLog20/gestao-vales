@@ -108,11 +108,36 @@ Importação (não vem de planilha nenhuma). A tabela de Gestão de Vales mostra
 marcador (dias restantes → "Amanhã" → "Hoje" → "Vencido") ao lado do vale — ver
 [src/lib/prazo.ts](src/lib/prazo.ts).
 
+## Escala e cota gratuita
+
+O Firestore no plano gratuito (Spark) cobra por **leitura/escrita por dia**, não
+por volume total guardado (armazenamento não costuma ser o limite — mesmo
+dezenas de milhares de vales ocupam pouco espaço). *(Confira os números atuais
+na página oficial de preços do Firebase — mudam de vez em quando; na época
+desta migração eram por volta de 50 mil leituras e 20 mil escritas/dia.)*
+
+O que mais custa leitura aqui é abrir a tela de Gestão de Vales — ela carrega
+os vales relevantes pro navegador e só depois agrupa/pagina ali (o Firestore não
+tem `GROUP BY`). Duas coisas já reduzem isso bastante:
+
+- **A busca já vem restrita à unidade de quem está logado** (não é só filtro
+  de tela — ver Regras de Segurança acima).
+- **Por padrão só carrega os casos ainda em aberto** (Pendente/Em Análise) —
+  o histórico já tratado só é lido quando alguém clica em "Ver histórico
+  completo". Isso é feito na própria consulta ao Firestore (`where status in
+  [...]`), não só escondendo linha na tela — ver `fetchMapasResumo` em
+  [src/hooks/useVales.ts](src/hooks/useVales.ts).
+- A lista de títulos do filtro (funil na coluna Título) é escopada pela
+  unidade e buscada só 1x por carregamento de página, não a cada clique.
+
+Se o volume crescer muito mesmo assim (bem mais que ~5 mil vales/mês somando
+todas as unidades), o próximo passo natural é uma coleção pré-agregada por
+mapa (resumo já pronto, sem precisar reler item por item) com paginação de
+verdade no servidor (`orderBy`+`startAfter` em vez de carregar tudo e paginar
+no navegador) — ainda não foi feito porque não é necessário na escala atual.
+
 ## Próximos passos (em aberto)
 
-- Paginação de verdade no servidor para a visão do admin (hoje carrega todos os
-  vales e agrupa/pagina no navegador — funciona bem na escala atual, mas pode
-  precisar de uma coleção pré-agregada por mapa se o volume crescer muito).
 - Dashboard/relatórios sobre os vales.
 - Filtros adicionais na Gestão de Vales (Item Tipo, Ação Transportadora, Ação 1º Nível).
 - Exportação da grade filtrada para xlsx (o painel_multas já tem um exemplo disso).

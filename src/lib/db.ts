@@ -5,7 +5,7 @@ import {
 } from 'firebase/firestore'
 import { db } from './firebase'
 import { LoteEscrita } from './firestore-batch'
-import type { Vale, Importacao, Tratativa, ValeStatus, Colaborador, Prazo, Usuario } from '@/types'
+import type { Vale, Importacao, Tratativa, ValeStatus, Colaborador, Prazo, Usuario, Role } from '@/types'
 import type { ParsedVale, ParsedColaborador } from './xlsx-parser'
 
 // ── Persistência (Firestore) ────────────────────────────────────────────────
@@ -128,8 +128,13 @@ export async function restaurarPessoaVale(mapa: string, campo: PessoaVeloCampo):
 // Títulos de boleto distintos que já existem na base — alimenta o checklist
 // do filtro por Título na tabela de vales (ver TituloFilterButton.tsx),
 // igual ao autofiltro do Excel listando os valores que aparecem na coluna.
-export async function fetchTitulosDistintos(): Promise<string[]> {
-  const snap = await getDocs(valesCol)
+// Escopado pela unidade de quem chama — um login "unidade" só precisa (e só
+// pode, pelas Regras de Segurança) ver os títulos dos próprios vales, e isso
+// evita escanear a coleção inteira (leitura tem custo no Firestore — ver
+// README, seção de escala).
+export async function fetchTitulosDistintos(caller: { role: Role; unidade: string | null }): Promise<string[]> {
+  const alvo = caller.role === 'admin' ? valesCol : query(valesCol, where('unidade', '==', caller.unidade ?? ''))
+  const snap = await getDocs(alvo)
   const distintos = new Set<string>()
   snap.forEach(d => {
     const titulo = d.data().titulo

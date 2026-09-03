@@ -5,9 +5,13 @@ import { fetchPrazos } from '@/lib/db'
 import { PAGE_SIZE } from '@/lib/constants'
 import { linhaAbonada, abonoAgregado, resumirAcoes } from '@/lib/vale-abono'
 import { addDiasISO } from '@/lib/utils'
-import type { Vale, ValesFilter, MapaResumo, Role } from '@/types'
+import type { Vale, ValesFilter, MapaResumo, Role, ValeStatus } from '@/types'
 
 const valesCol = collection(db, 'vales')
+
+// Status considerados "em aberto" — ver opts.somenteAbertos em
+// fetchMapasResumo abaixo.
+const STATUS_ABERTOS: ValeStatus[] = ['pendente', 'em_analise']
 
 // Filtra pelo MAPA inteiro (grupo de linhas), não linha a linha — importante
 // pros campos que podem variar entre os itens de um mesmo mapa (status
@@ -70,13 +74,24 @@ function toMapaResumo(linhas: Vale[], prazosPorUnidade: Map<string, number>): Ma
 // consultar os vales da própria unidade (a query já vem restrita a isso, e
 // as Regras de Segurança do Firestore barram qualquer tentativa de ler fora
 // dali mesmo que o app tentasse — ver firestore.rules). Admin vê tudo.
+//
+// `opts.somenteAbertos` restringe a busca a Pendente/Em Análise DIRETO na
+// consulta ao Firestore (não é só esconder na tela depois) — a maior parte
+// do histórico já tratado não precisa ser relida toda vez que alguém abre a
+// tela, e leitura tem custo no plano gratuito (ver README). Só entra quando
+// ninguém escolheu um status específico no filtro — se escolheu, a busca
+// larga normal roda e o matchesMapa de baixo garante o resultado certo do
+// mesmo jeito.
 export async function fetchMapasResumo(
   filters: ValesFilter,
   caller: { role: Role; unidade: string | null },
+  opts: { somenteAbertos: boolean } = { somenteAbertos: false },
 ): Promise<MapaResumo[]> {
-  const valesQuery = caller.role === 'admin'
-    ? valesCol
-    : query(valesCol, where('unidade', '==', caller.unidade ?? ''))
+  const restricoes = []
+  if (caller.role !== 'admin') restricoes.push(where('unidade', '==', caller.unidade ?? ''))
+  if (opts.somenteAbertos && !filters.status) restricoes.push(where('status', 'in', STATUS_ABERTOS))
+
+  const valesQuery = restricoes.length > 0 ? query(valesCol, ...restricoes) : valesCol
 
   const [valesSnap, prazos] = await Promise.all([getDocs(valesQuery), fetchPrazos()])
   const todas = valesSnap.docs.map(d => ({ id: d.id, ...d.data() }) as Vale)
@@ -96,7 +111,12 @@ export async function fetchMapasResumo(
   return resumos.sort((a, b) => (b.data ?? '').localeCompare(a.data ?? ''))
 }
 
-export function useVales(filters: ValesFilter, page: number, caller: { role: Role; unidade: string | null }) {
+export function useVales(
+  filters: ValesFilter,
+  page: number,
+  caller: { role: Role; unidade: string | null },
+  opts: { somenteAbertos: boolean },
+) {
   const [data, setData] = useState<MapaResumo[]>([])
   const [total, setTotal] = useState(0)
   const [loading, setLoading] = useState(true)
@@ -106,7 +126,7 @@ export function useVales(filters: ValesFilter, page: number, caller: { role: Rol
     setLoading(true)
     setError(null)
     try {
-      const resumos = await fetchMapasResumo(filters, caller)
+      const resumos = await fetchMapasResumo(filters, caller, opts)
       setTotal(resumos.length)
       setData(resumos.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE))
     } catch (err) {
@@ -115,7 +135,7 @@ export function useVales(filters: ValesFilter, page: number, caller: { role: Rol
       setLoading(false)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [filters, page, caller.role, caller.unidade])
+  }, [filters, page, caller.role, caller.unidade, opts.somenteAbertos])
 
   useEffect(() => { fetch() }, [fetch])
 

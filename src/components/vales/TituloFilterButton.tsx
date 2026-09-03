@@ -5,31 +5,41 @@ import { Popover, PopoverTrigger, PopoverContent } from '@/components/ui/popover
 import { Input } from '@/components/ui/input'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
+import type { Role } from '@/types'
 
 interface TituloFilterButtonProps {
   value: string[]
   onChange: (v: string[]) => void
+  caller: { role: Role; unidade: string | null }
 }
 
 // Botãozinho de funil na coluna Título — lista os títulos que já existem na
 // base (tipo o autofiltro do Excel) pra marcar um ou mais e ver só os vales
 // que compõem aquele(s) boleto(s), em vez de precisar digitar o número de
 // cor.
-export function TituloFilterButton({ value, onChange }: TituloFilterButtonProps) {
+export function TituloFilterButton({ value, onChange, caller }: TituloFilterButtonProps) {
   const [open, setOpen] = useState(false)
   const [todos, setTodos] = useState<string[]>([])
   const [loading, setLoading] = useState(false)
   const [busca, setBusca] = useState('')
   const [selecionados, setSelecionados] = useState<Set<string>>(new Set(value))
 
-  // Recarrega a lista e reseta a seleção/busca toda vez que abre — os
-  // títulos podem ter mudado desde a última vez (nova importação).
+  // Busca a lista só 1x, quando o botão monta — não a cada abertura. Isso
+  // evita reler a coleção de vales inteira toda vez que alguém clica no
+  // funil (custa leitura no Firestore — ver README). Título novo de uma
+  // importação feita durante a sessão só aparece aqui depois de recarregar
+  // a página; troca aceitável por esse custo.
+  useEffect(() => {
+    setLoading(true)
+    fetchTitulosDistintos(caller).then(setTodos).finally(() => setLoading(false))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [caller.role, caller.unidade])
+
+  // Só reseta seleção/busca (não recarrega a lista) toda vez que abre.
   useEffect(() => {
     if (!open) return
     setSelecionados(new Set(value))
     setBusca('')
-    setLoading(true)
-    fetchTitulosDistintos().then(setTodos).finally(() => setLoading(false))
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open])
 
