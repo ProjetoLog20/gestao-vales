@@ -47,6 +47,15 @@ export function hojeISO(): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
 }
 
+// Primeiro dia do mês corrente, em ISO — usado como início padrão do período
+// quando alguém abre o histórico completo de vales (ver ValesPage.tsx):
+// geralmente é isso que se quer ver ao fechar o mês, e evita que "ver
+// histórico" vire uma busca sem limite nenhum de período.
+export function primeiroDiaMesISO(): string {
+  const d = new Date()
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-01`
+}
+
 export function excelSerialToISO(serial: unknown): string | null {
   if (!serial) return null
 

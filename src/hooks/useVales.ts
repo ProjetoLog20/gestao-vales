@@ -13,6 +13,12 @@ const valesCol = collection(db, 'vales')
 // fetchMapasResumo abaixo.
 const STATUS_ABERTOS: ValeStatus[] = ['pendente', 'em_analise']
 
+function chunk<T>(arr: T[], tamanho: number): T[][] {
+  const partes: T[][] = []
+  for (let i = 0; i < arr.length; i += tamanho) partes.push(arr.slice(i, i + tamanho))
+  return partes
+}
+
 // Filtra pelo MAPA inteiro (grupo de linhas), não linha a linha — importante
 // pros campos que podem variar entre os itens de um mesmo mapa (status
 // "Abonado Ambev", Item Tipo, Ação Transportadora, Ação 1º Nível): o mapa
@@ -75,26 +81,54 @@ function toMapaResumo(linhas: Vale[], prazosPorUnidade: Map<string, number>): Ma
 // as Regras de Segurança do Firestore barram qualquer tentativa de ler fora
 // dali mesmo que o app tentasse — ver firestore.rules). Admin vê tudo.
 //
-// `opts.somenteAbertos` restringe a busca a Pendente/Em Análise DIRETO na
-// consulta ao Firestore (não é só esconder na tela depois) — a maior parte
-// do histórico já tratado não precisa ser relida toda vez que alguém abre a
-// tela, e leitura tem custo no plano gratuito (ver README). Só entra quando
-// ninguém escolheu um status específico no filtro — se escolheu, a busca
-// larga normal roda e o matchesMapa de baixo garante o resultado certo do
-// mesmo jeito.
+// A busca em si tenta ser o mais restrita possível DIRETO na consulta ao
+// Firestore (não só filtrar na tela depois de baixar tudo — leitura tem
+// custo no plano gratuito, ver README), em ordem de prioridade:
+//
+//  1. Título selecionado no filtro → busca só por esses títulos. É uma
+//     busca específica (alguém procurando o que compõe um boleto — ver
+//     TituloFilterButton.tsx), então ignora tanto "só em aberto" quanto
+//     período: um título de boleto já fechado quase sempre está fora do
+//     "em aberto" mesmo, e é exatamente por isso que precisa aparecer.
+//  2. Período (De/Até do filtro) → restringe por data direto na consulta.
+//     É o que a tela preenche sozinha ao abrir "Ver histórico completo"
+//     (mês corrente, por padrão — ver ValesPage.tsx) — bate com o jeito
+//     que o time realmente usa isso (fechamento de mês).
+//  3. `opts.somenteAbertos` (e ninguém escolheu status nem período) →
+//     restringe a Pendente/Em Análise. É o modo padrão da tela.
+//  4. Nenhuma das anteriores → busca tudo (só a unidade, pro não-admin).
+//
+// Em todo caso o matchesMapa abaixo roda por cima do resultado e garante a
+// resposta certa de qualquer jeito — essas restrições na consulta são só
+// uma otimização de custo, nunca a única linha de defesa.
 export async function fetchMapasResumo(
   filters: ValesFilter,
   caller: { role: Role; unidade: string | null },
   opts: { somenteAbertos: boolean } = { somenteAbertos: false },
 ): Promise<MapaResumo[]> {
-  const restricoes = []
-  if (caller.role !== 'admin') restricoes.push(where('unidade', '==', caller.unidade ?? ''))
-  if (opts.somenteAbertos && !filters.status) restricoes.push(where('status', 'in', STATUS_ABERTOS))
+  const restricaoUnidade = caller.role !== 'admin' ? [where('unidade', '==', caller.unidade ?? '')] : []
 
-  const valesQuery = restricoes.length > 0 ? query(valesCol, ...restricoes) : valesCol
+  async function buscarDocs() {
+    if (filters.titulos && filters.titulos.length > 0) {
+      // "in" do Firestore aceita só até 30 valores por vez.
+      const snaps = await Promise.all(
+        chunk(filters.titulos!, 30).map(grupo => getDocs(query(valesCol, ...restricaoUnidade, where('titulo', 'in', grupo)))),
+      )
+      return snaps.flatMap(s => s.docs)
+    }
 
-  const [valesSnap, prazos] = await Promise.all([getDocs(valesQuery), fetchPrazos()])
-  const todas = valesSnap.docs.map(d => ({ id: d.id, ...d.data() }) as Vale)
+    const restricoes = [...restricaoUnidade]
+    if (filters.dateFrom) restricoes.push(where('data', '>=', filters.dateFrom))
+    if (filters.dateTo) restricoes.push(where('data', '<=', filters.dateTo))
+    if (!filters.dateFrom && !filters.dateTo && opts.somenteAbertos && !filters.status) {
+      restricoes.push(where('status', 'in', STATUS_ABERTOS))
+    }
+    const valesQuery = restricoes.length > 0 ? query(valesCol, ...restricoes) : valesCol
+    return (await getDocs(valesQuery)).docs
+  }
+
+  const [docs, prazos] = await Promise.all([buscarDocs(), fetchPrazos()])
+  const todas = docs.map(d => ({ id: d.id, ...d.data() }) as Vale)
   const prazosPorUnidade = new Map(prazos.map(p => [p.unidade, p.prazoDias]))
 
   const porMapa = new Map<string, Vale[]>()

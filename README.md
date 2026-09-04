@@ -125,8 +125,17 @@ tem `GROUP BY`). Duas coisas já reduzem isso bastante:
 - **Por padrão só carrega os casos ainda em aberto** (Pendente/Em Análise) —
   o histórico já tratado só é lido quando alguém clica em "Ver histórico
   completo". Isso é feito na própria consulta ao Firestore (`where status in
-  [...]`), não só escondendo linha na tela — ver `fetchMapasResumo` em
-  [src/hooks/useVales.ts](src/hooks/useVales.ts).
+  [...]`), não só escondendo linha na tela.
+- **"Ver histórico completo" abre com o mês corrente preenchido**, não sem
+  limite nenhum de período — bate com o jeito que o time realmente usa isso
+  (conferir o que compôs um título ao fechar o mês). O período (De/Até)
+  também vira restrição direto na consulta, ajustável pra ver outro mês.
+- **Filtrar por Título ignora esses dois** de propósito — é uma busca
+  específica (achar o que compõe um boleto já fechado, que quase sempre está
+  fora do "em aberto" e pode ser de um mês anterior), então consulta só pelos
+  títulos escolhidos, não pelo período/status. Ver `fetchMapasResumo` em
+  [src/hooks/useVales.ts](src/hooks/useVales.ts) pra a ordem de prioridade
+  completa (título → período → em aberto → tudo).
 - A lista de títulos do filtro (funil na coluna Título) é escopada pela
   unidade e buscada só 1x por carregamento de página, não a cada clique.
 

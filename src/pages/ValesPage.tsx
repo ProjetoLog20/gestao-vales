@@ -8,6 +8,7 @@ import { ValesTable } from '@/components/vales/ValesTable'
 import { TratativaPanel } from '@/components/vales/TratativaPanel'
 import { Button } from '@/components/ui/button'
 import { Toaster } from '@/components/ui/toaster'
+import { primeiroDiaMesISO, hojeISO } from '@/lib/utils'
 import type { ValesFilter, ValeStatus } from '@/types'
 
 function filtersFromParams(params: URLSearchParams): ValesFilter {
@@ -93,8 +94,18 @@ export function ValesPage() {
     setSearchParams(filtersToParams(filters, page, null, verHistoricoCompleto), { replace: true })
   }
 
+  // Ao abrir o histórico completo, se ninguém já tinha escolhido um período,
+  // preenche o mês corrente sozinho — bate com o jeito que o time realmente
+  // usa isso (conferir o que compôs um título ao fechar o mês) e evita virar
+  // uma busca sem limite nenhum de período. Continua ajustável pelos campos
+  // De/Até normalmente (inclusive pra ver um mês anterior).
   function handleToggleHistorico() {
-    setSearchParams(filtersToParams(filters, 0, selectedMapa, !verHistoricoCompleto), { replace: true })
+    const indoParaHistorico = !verHistoricoCompleto
+    const semPeriodoEscolhido = !filters.dateFrom && !filters.dateTo
+    const novosFiltros = indoParaHistorico && semPeriodoEscolhido
+      ? { ...filters, dateFrom: primeiroDiaMesISO(), dateTo: hojeISO() }
+      : filters
+    setSearchParams(filtersToParams(novosFiltros, 0, selectedMapa, indoParaHistorico), { replace: true })
   }
 
   return (
