@@ -66,7 +66,10 @@ Vive em [server/](server) — projeto Node/TypeScript separado, com seu próprio
 `package.json`. Um único processo serve o front (`dist/`) e a API (`/api/*`)
 na mesma porta (padrão 3001).
 
-- **PostgreSQL** via `pg`. Schema em [server/src/schema.ts](server/src/schema.ts),
+- **PostgreSQL** via `pg`. Conexão por `DATABASE_URL` **ou** em partes (`DB_HOST`, `DB_PORT`,
+  `DB_NAME`, `DB_USER`, `DB_PASSWORD`, `DB_SSLMODE`) — em partes é como o Portal LOG20
+  preenche o banco do servidor ("Usar o banco do servidor"). Se `DATABASE_URL` estiver
+  preenchida, ela vale. Schema em [server/src/schema.ts](server/src/schema.ts),
   aplicado a cada início do servidor (idempotente: `CREATE TABLE IF NOT EXISTS`;
   colunas novas no futuro com `ADD COLUMN IF NOT EXISTS`). Datas ficam como
   texto ISO, igual ao formato que o front usa.
@@ -107,7 +110,9 @@ node dist/cli/migrar-sqlite.js C:\caminho\gestao_vales.sqlite
 ### Deploy
 
 O destino é o **Portal LOG20** (solução em Docker, com o banco no PostgreSQL
-do servidor e o login do portal na frente do login do sistema). Em qualquer
+do servidor e o login do portal na frente do login do sistema). O [Dockerfile](Dockerfile)
+da raiz é o que o portal usa; em Configurações, "Usar o banco do servidor" preenche as
+variáveis `DB_*` sozinho. Em qualquer
 servidor: `npm ci && npm run build` na raiz (front) e em `server/` (API), e
 `node server/dist/index.js` com `DATABASE_URL` definida.
 

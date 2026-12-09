@@ -2,13 +2,33 @@ import pg from 'pg'
 import { SCHEMA_SQL } from './schema.js'
 
 // ── Conexão PostgreSQL ──────────────────────────────────────────────────────
-// DATABASE_URL é obrigatória (ex.: postgres://usuario:senha@servidor:5432/banco).
-// No Portal LOG20 ela é preenchida pelo próprio portal com o banco do servidor
-// (ver README, seção "Portal LOG20").
+// Dois jeitos de informar o banco:
+//  1. DATABASE_URL (ex.: postgres://usuario:senha@servidor:5432/banco) — se
+//     preenchida, vale ela;
+//  2. em partes: DB_HOST, DB_PORT, DB_NAME, DB_USER, DB_PASSWORD e DB_SSLMODE.
+//     É assim que o Portal LOG20 preenche sozinho o banco do servidor
+//     ("Usar o banco do servidor").
 const databaseUrl = process.env.DATABASE_URL
-if (!databaseUrl) {
-  console.error('[db] DATABASE_URL não definida. Ex.: postgres://usuario:senha@localhost:5432/gestao_vales')
+const dbHost = process.env.DB_HOST
+if (!databaseUrl && !dbHost) {
+  console.error('[db] Banco não configurado: defina DATABASE_URL ou DB_HOST, DB_NAME, DB_USER e DB_PASSWORD.')
   process.exit(1)
+}
+
+// Conexão em partes. DB_SSLMODE: "disable" (padrão, rede interna) ou
+// "require" (bancos na nuvem, ex.: Supabase).
+function configuracaoPartes(): pg.PoolConfig {
+  const sslmode = process.env.DB_SSLMODE || 'disable'
+  return {
+    host: dbHost,
+    port: Number(process.env.DB_PORT || '5432'),
+    database: process.env.DB_NAME,
+    user: process.env.DB_USER,
+    password: process.env.DB_PASSWORD,
+    ssl: sslmode === 'disable'
+      ? false
+      : { rejectUnauthorized: process.env.DATABASE_SSL_REJECT_UNAUTHORIZED !== 'false' },
+  }
 }
 
 // COUNT(*) e SUM de inteiros voltam como bigint (int8), que o driver entrega
@@ -30,7 +50,7 @@ function configuracaoPool(url: string): pg.PoolConfig {
   return { connectionString: u.toString(), ssl: { rejectUnauthorized: false } }
 }
 
-export const pool = new pg.Pool({ ...configuracaoPool(databaseUrl), max: 10 })
+export const pool = new pg.Pool({ ...(databaseUrl ? configuracaoPool(databaseUrl) : configuracaoPartes()), max: 10 })
 pool.on('error', err => console.error('[db] erro numa conexão ociosa do pool:', err))
 
 type Param = string | number | boolean | null | undefined | string[] | number[]
