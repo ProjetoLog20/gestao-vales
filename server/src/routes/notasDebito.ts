@@ -18,9 +18,8 @@ type NotaDebitoRow = {
   atualizado_em: string
 }
 
-// Sem linha em `notas_debito` ainda = 'aberta' (não cria registro pra todo
-// título que existe, só quando alguém de fato fecha/reabre). `vencimento`
-// vem de fora (vales.data_vencimento), não dessa tabela — ver chamadas.
+// Sem linha em `notas_debito` ainda = 'aberta'. `vencimento` vem de
+// vales.data_vencimento, não dessa tabela.
 function paraResumoPadrao(titulo: string, unidade: string, nd: NotaDebitoRow | undefined, vencimento: string | null) {
   return {
     titulo,
@@ -34,33 +33,31 @@ function paraResumoPadrao(titulo: string, unidade: string, nd: NotaDebitoRow | u
   }
 }
 
-function buscarUnidadeDoTitulo(titulo: string): string | undefined {
-  const row = db.prepare('SELECT unidade FROM vales WHERE titulo = ? LIMIT 1').get(titulo) as { unidade: string } | undefined
+async function buscarUnidadeDoTitulo(titulo: string): Promise<string | undefined> {
+  const row = await db.get<{ unidade: string }>('SELECT unidade FROM vales WHERE titulo = ? LIMIT 1', titulo)
   return row?.unidade
 }
 
 // ── GET /api/notas-debito ────────────────────────────────────────────────
-// Lista os títulos existentes (agrupando vales), com quantidade de mapas e
-// valor total — GROUP BY titulo já soma só as linhas daquele título; linha
-// abonada não tem título, então fica fora sozinha (ver comentário em
-// types.ts).
+// Lista os títulos existentes com quantidade de mapas e valor total — linha
+// abonada não tem título, então fica fora da soma sozinha.
 notasDebitoRouter.get('/', rota(async (req, res) => {
   const unidades = unidadeParaFiltro(req.caller!)
   const condicoes = [`titulo IS NOT NULL`, `titulo != ''`]
-  const params: (string | number)[] = []
+  const params: string[] = []
   if (unidades != null) { const cond = condicaoUnidadeIn(unidades); condicoes.push(cond.sql); params.push(...cond.params) }
   const where = `WHERE ${condicoes.join(' AND ')}`
 
-  const aggRows = db.prepare(`
-    SELECT titulo, unidade, COUNT(DISTINCT mapa) as qtd_mapas, SUM(valor) as valor_total, MIN(data_vencimento) as data_vencimento
+  const aggRows = await db.all<{ titulo: string; unidade: string; qtd_mapas: number; valor_total: number; data_vencimento: string | null }>(`
+    SELECT titulo, unidade, COUNT(DISTINCT mapa) as qtd_mapas, ROUND(SUM(valor)::numeric, 2) as valor_total, MIN(data_vencimento) as data_vencimento
     FROM vales ${where}
     GROUP BY titulo, unidade
-  `).all(...params) as { titulo: string; unidade: string; qtd_mapas: number; valor_total: number; data_vencimento: string | null }[]
+  `, ...params)
 
-  let ndParams: (string | number)[] = []
+  let ndParams: string[] = []
   let ndWhere = ''
   if (unidades != null) { const cond = condicaoUnidadeIn(unidades); ndWhere = `WHERE ${cond.sql}`; ndParams = cond.params }
-  const ndRows = db.prepare(`SELECT * FROM notas_debito ${ndWhere}`).all(...ndParams) as NotaDebitoRow[]
+  const ndRows = await db.all<NotaDebitoRow>(`SELECT * FROM notas_debito ${ndWhere}`, ...ndParams)
   const ndPorTitulo = new Map(ndRows.map(r => [r.titulo, r]))
 
   const resumos = aggRows.map(a => ({
@@ -73,32 +70,28 @@ notasDebitoRouter.get('/', rota(async (req, res) => {
 }))
 
 // ── GET /api/notas-debito/:titulo ────────────────────────────────────────
-// Detalhe: mapas que compõem o título. "WHERE titulo = ?" já restringe a
-// soma só às linhas desse boleto — se um mapa tem 3 linhas e 1 foi abonada
-// (sem título, Ambev não cobrou), só as outras 2 entram no valor somado
-// (uma linha de export por mapa, nunca duplicado — ver nd-export.ts no
-// front) — pra conferir contra o boleto físico antes de fechar.
+// Mapas que compõem o título, somando só as linhas desse boleto — pra
+// conferir contra o boleto físico antes de fechar.
 notasDebitoRouter.get('/:titulo', rota(async (req, res) => {
   const titulo = req.params.titulo
-  const mapaRows = db.prepare(`
-    SELECT mapa, MIN(vale) as vale, MIN(placa) as placa, MIN(motorista) as motorista, MIN(data) as data, SUM(valor) as valor_total
+  const mapaRows = await db.all<{ mapa: string; vale: string; placa: string; motorista: string; data: string | null; valor_total: number }>(`
+    SELECT mapa, MIN(vale) as vale, MIN(placa) as placa, MIN(motorista) as motorista, MIN(data) as data, ROUND(SUM(valor)::numeric, 2) as valor_total
     FROM vales WHERE titulo = ?
     GROUP BY mapa ORDER BY mapa
-  `).all(titulo) as { mapa: string; vale: string; placa: string; motorista: string; data: string | null; valor_total: number }[]
+  `, titulo)
 
   if (mapaRows.length === 0) { res.json(null); return }
 
-  const unidade = buscarUnidadeDoTitulo(titulo)!
+  const unidade = (await buscarUnidadeDoTitulo(titulo))!
   assertUnidadeOwnership(req.caller!, unidade)
 
-  const nd = db.prepare('SELECT * FROM notas_debito WHERE titulo = ?').get(titulo) as NotaDebitoRow | undefined
-  const { data_vencimento: vencimento } = db.prepare('SELECT MIN(data_vencimento) as data_vencimento FROM vales WHERE titulo = ?')
-    .get(titulo) as { data_vencimento: string | null }
-  const valorTotal = mapaRows.reduce((soma, m) => soma + m.valor_total, 0)
+  const nd = await db.get<NotaDebitoRow>('SELECT * FROM notas_debito WHERE titulo = ?', titulo)
+  const venc = await db.get<{ data_vencimento: string | null }>('SELECT MIN(data_vencimento) as data_vencimento FROM vales WHERE titulo = ?', titulo)
+  const valorTotal = Math.round(mapaRows.reduce((soma, m) => soma + m.valor_total, 0) * 100) / 100
 
   res.json({
     notaDebito: {
-      ...paraResumoPadrao(titulo, unidade, nd, vencimento),
+      ...paraResumoPadrao(titulo, unidade, nd, venc?.data_vencimento ?? null),
       quantidadeMapas: mapaRows.length,
       valorTotal,
     },
@@ -108,40 +101,39 @@ notasDebitoRouter.get('/:titulo', rota(async (req, res) => {
   })
 }))
 
+async function exigirTituloDoCaller(titulo: string, caller: Parameters<typeof assertUnidadeOwnership>[0]): Promise<string> {
+  const unidade = await buscarUnidadeDoTitulo(titulo)
+  if (!unidade) throw new HttpError(404, 'Título não encontrado.')
+  assertUnidadeOwnership(caller, unidade)
+  return unidade
+}
+
 // ── PUT /api/notas-debito/:titulo/fechar ─────────────────────────────────
 notasDebitoRouter.put('/:titulo/fechar', rota(async (req, res) => {
   const titulo = req.params.titulo
-  const unidade = buscarUnidadeDoTitulo(titulo)
-  if (!unidade) throw new HttpError(404, 'Título não encontrado.')
-  assertUnidadeOwnership(req.caller!, unidade)
-
-  const { usuarioEmail } = req.body as { usuarioEmail: string | null }
+  const unidade = await exigirTituloDoCaller(titulo, req.caller!)
   const agora = new Date().toISOString()
-  db.prepare(`
+  await db.run(`
     INSERT INTO notas_debito (titulo, unidade, status, fechada_em, usuario_email, criado_em, atualizado_em)
     VALUES (?, ?, 'fechada', ?, ?, ?, ?)
-    ON CONFLICT(titulo) DO UPDATE SET
+    ON CONFLICT (titulo) DO UPDATE SET
       status = 'fechada', fechada_em = excluded.fechada_em,
       usuario_email = excluded.usuario_email, atualizado_em = excluded.atualizado_em
-  `).run(titulo, unidade, agora, usuarioEmail, agora, agora)
+  `, titulo, unidade, agora, req.caller!.email, agora, agora)
   res.json({ ok: true })
 }))
 
 // ── PUT /api/notas-debito/:titulo/reabrir ────────────────────────────────
 notasDebitoRouter.put('/:titulo/reabrir', rota(async (req, res) => {
   const titulo = req.params.titulo
-  const unidade = buscarUnidadeDoTitulo(titulo)
-  if (!unidade) throw new HttpError(404, 'Título não encontrado.')
-  assertUnidadeOwnership(req.caller!, unidade)
-
-  const { usuarioEmail } = req.body as { usuarioEmail: string | null }
+  const unidade = await exigirTituloDoCaller(titulo, req.caller!)
   const agora = new Date().toISOString()
-  db.prepare(`
+  await db.run(`
     INSERT INTO notas_debito (titulo, unidade, status, fechada_em, usuario_email, criado_em, atualizado_em)
     VALUES (?, ?, 'aberta', NULL, ?, ?, ?)
-    ON CONFLICT(titulo) DO UPDATE SET
+    ON CONFLICT (titulo) DO UPDATE SET
       status = 'aberta', fechada_em = NULL,
       usuario_email = excluded.usuario_email, atualizado_em = excluded.atualizado_em
-  `).run(titulo, unidade, usuarioEmail, agora, agora)
+  `, titulo, unidade, req.caller!.email, agora, agora)
   res.json({ ok: true })
 }))

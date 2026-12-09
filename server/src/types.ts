@@ -171,6 +171,9 @@ export interface Usuario {
 // decidir escopo (ver assertUnidadeOwnership em lib/autorizacao.ts).
 export interface Caller {
   id: string
+  // E-mail da conta logada — é o que vai para o histórico (usuario_email),
+  // nunca um valor enviado pelo navegador.
+  email: string
   role: Role
   unidades: string[]
 }

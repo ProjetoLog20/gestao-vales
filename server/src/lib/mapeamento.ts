@@ -1,4 +1,4 @@
-// Converte linha crua do SQLite (snake_case, booleano como 0/1) pro formato
+// Converte linha crua do banco (snake_case, booleano como 0/1) pro formato
 // de wire (camelCase — ver types.ts) que o front espera, idêntico ao que o
 // Firestore devolvia. Ponto único de conversão — toda rota que lê `vales`
 // passa por aqui, pra nunca ter 2 lugares divergindo em como mapear um campo.

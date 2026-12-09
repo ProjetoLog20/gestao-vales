@@ -1,49 +1,44 @@
 import { Router } from 'express'
-import { db } from '../db.js'
-import { rota } from '../lib/rota.js'
+import { db, transacao } from '../db.js'
+import { rota, HttpError } from '../lib/rota.js'
 import { requireAuth } from '../middleware/auth.js'
 import { assertUnidadeOwnership } from '../lib/autorizacao.js'
-import { tratativaFromRow, valeFromRow } from '../lib/mapeamento.js'
+import { tratativaFromRow } from '../lib/mapeamento.js'
 import type { ValeStatus } from '../types.js'
 
 export const tratativasRouter = Router()
 tratativasRouter.use(requireAuth)
 
+const STATUS: ValeStatus[] = ['pendente', 'em_analise', 'tratado', 'absorvido', 'abono_futuro', 'abonado_ambev']
+
 // Registra uma tratativa (troca de status e/ou follow-up) e propaga o novo
-// status pra todas as linhas do mapa — mesma lógica de registrarTratativa
-// original (src/lib/db.ts), só que 1 transação em vez do LoteEscrita (que
-// existia só por causa do limite de 500 ops do writeBatch do Firestore).
+// status pra todas as linhas do mapa, numa transação. O autor é sempre a
+// conta logada.
 tratativasRouter.post('/', rota(async (req, res) => {
-  const { mapa, statusNovo, observacao, usuarioEmail } = req.body as {
-    mapa: string; statusNovo: ValeStatus; observacao: string; usuarioEmail: string | null
-  }
+  const { mapa, statusNovo, observacao } = req.body as { mapa: string; statusNovo: ValeStatus; observacao?: string | null }
+  if (!STATUS.includes(statusNovo)) throw new HttpError(400, 'Status inválido.')
 
-  const linhas = db.prepare('SELECT * FROM vales WHERE mapa = ?').all(mapa) as Parameters<typeof valeFromRow>[0][]
-  if (linhas.length > 0) assertUnidadeOwnership(req.caller!, linhas[0].unidade)
+  await transacao(async t => {
+    // FOR UPDATE: duas tratativas simultâneas no mesmo mapa ficam em fila, e
+    // o status_anterior gravado é sempre o real.
+    const atual = await t.get<{ status: string; unidade: string }>(
+      'SELECT status, unidade FROM vales WHERE mapa = ? ORDER BY item_index LIMIT 1 FOR UPDATE', mapa)
+    if (!atual) throw new HttpError(404, 'Mapa não encontrado.')
+    assertUnidadeOwnership(req.caller!, atual.unidade)
 
-  const statusAnterior = linhas[0]?.status ?? 'pendente'
-  const unidade = linhas[0]?.unidade ?? ''
-  const agora = new Date().toISOString()
-
-  db.exec('BEGIN')
-  try {
-    db.prepare('UPDATE vales SET status = ? WHERE mapa = ?').run(statusNovo, mapa)
-    db.prepare(`
+    await t.run('UPDATE vales SET status = ? WHERE mapa = ?', statusNovo, mapa)
+    await t.run(`
       INSERT INTO tratativas (mapa, unidade, status_anterior, status_novo, observacao, usuario_email, criado_em)
       VALUES (?, ?, ?, ?, ?, ?, ?)
-    `).run(mapa, unidade, statusAnterior, statusNovo, observacao.trim() || null, usuarioEmail, agora)
-    db.exec('COMMIT')
-  } catch (err) {
-    db.exec('ROLLBACK')
-    throw err
-  }
+    `, mapa, atual.unidade, atual.status, statusNovo, observacao?.trim() || null, req.caller!.email, new Date().toISOString())
+  })
 
   res.json({ ok: true })
 }))
 
 tratativasRouter.get('/:mapa', rota(async (req, res) => {
-  const rows = db.prepare('SELECT * FROM tratativas WHERE mapa = ? ORDER BY criado_em DESC')
-    .all(req.params.mapa) as Parameters<typeof tratativaFromRow>[0][]
+  const rows = await db.all<Parameters<typeof tratativaFromRow>[0]>(
+    'SELECT * FROM tratativas WHERE mapa = ? ORDER BY criado_em DESC', req.params.mapa)
   if (rows.length > 0) assertUnidadeOwnership(req.caller!, rows[0].unidade)
   res.json(rows.map(tratativaFromRow))
 }))

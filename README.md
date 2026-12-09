@@ -1,95 +1,115 @@
 # Gestão de Vales
 
-Layout, login e menu reaproveitados do `painel_multas` (React + Vite + TypeScript
-+ Tailwind + Radix UI). Telas: **Vales Físicos** (subpáginas Gestão de Vales e
-Abono Futuro — ver seção própria abaixo), **Importação** (com o cadastro
-de Prazos por unidade), **Cadastro** (abas Colaboradores e Freteiros) e
-**Usuários** — as três últimas só para admin.
+Controle dos vales físicos da Ambev (cobranças de diferença de produto e
+vasilhame nas entregas), da planilha do Promax até o desconto da equipe ou a
+recuperação do valor. React + Vite + TypeScript + Tailwind + Radix UI no
+front; Node + Express + **PostgreSQL** no backend.
 
-Backend próprio (Node + Express + SQLite) hospedado num servidor da empresa,
-acessado via Tailscale — ver seção "Backend" abaixo. *(Migrou de Firebase
-pra isso — ver histórico do git/`.claude/plans` se precisar do contexto da
-decisão.)*
+Telas: **Dashboard**, **Vales Físicos** (subpáginas Gestão de Vales, Abono
+Futuro, Nota de Débito e Farol de Pendências), **Importação**, **Cadastro**
+(Colaboradores, Freteiros, Unidades e — só admin — Prazos) e **Usuários** (só
+admin).
+
+## Perfis de acesso
+
+| Perfil | O que vê e faz |
+|---|---|
+| **admin** | Tudo, de todas as unidades. Gerencia usuários, unidades e prazos; pode apagar vales por período ou seleção. |
+| **unidade** | Só as unidades liberadas para ele (pode ter mais de uma). Importa vales e colaboradores, cadastra freteiros e trata os mapas **só das próprias unidades**. |
+
+Cada vale carrega o campo `unidade` (a unidade da Ambev escolhida na
+importação, ex. "CDD Petropolis") — **não confundir com a filial do LOG20**.
+A restrição por unidade é garantida no **backend** (`requireAuth`/`requireAdmin`
++ `assertUnidadeOwnership`/`unidadeParaFiltro` em
+[server/src/lib/autorizacao.ts](server/src/lib/autorizacao.ts)), não só na tela.
+
+O número do **mapa** identifica o mapa no sistema inteiro: uma importação que
+traga um mapa que já pertence a outra unidade é recusada por completo (ver
+`POST /api/vales/import` em [server/src/routes/vales.ts](server/src/routes/vales.ts)).
 
 ## Rodando localmente
 
-Precisa de 2 processos — o backend e o front, cada um no seu terminal:
+Precisa de um **PostgreSQL** (14 ou mais novo) acessível e de 2 processos — o
+backend e o front, cada um no seu terminal:
 
-```bash
-# terminal 1 — backend (API + banco SQLite)
+```powershell
+# terminal 1 — backend (API). Crie antes um banco vazio (ex.: gestao_vales).
 cd server
 npm install
-npm run dev          # http://localhost:3001
+$env:DATABASE_URL = "postgres://postgres:senha@localhost:5432/gestao_vales"
+npm run dev          # http://localhost:3001 — cria as tabelas sozinho
 
 # terminal 2 — front (Vite, com proxy de /api pro backend acima)
 npm install
 npm run dev          # http://localhost:5174
 ```
 
-Abre em `http://localhost:5174`. Não precisa de nenhuma variável de ambiente
-pra rodar local — o banco SQLite é criado sozinho em `server/data/dev.sqlite`
-(gitignored) na primeira vez que o backend sobe.
+Abre em `http://localhost:5174`. Variáveis do backend em
+[server/.env.example](server/.env.example).
 
 ### Primeiro admin
 
-A tela de Usuários só existe *depois* de alguém já estar logado como admin —
-então o primeiro precisa ser criado direto no banco, uma única vez:
+A tela de Usuários só existe *depois* de alguém estar logado como admin — o
+primeiro é criado direto no banco, uma única vez:
 
-```bash
+```powershell
 cd server
-npx tsx scripts/seed-admin.ts seu@email.com suaSenha "Seu Nome"
+npx tsx src/cli/criar-admin.ts seu@email.com "suaSenhaForte" "Seu Nome"
+# no build/servidor: node dist/cli/criar-admin.js ...
 ```
 
-Depois disso, logue com essa conta e crie os demais usuários (admins e um por
-pessoa de cada unidade) pela tela **Usuários**.
+Depois, entre com essa conta e crie os demais usuários pela tela **Usuários**.
 
-## Backend (servidor próprio)
+## Backend
 
 Vive em [server/](server) — projeto Node/TypeScript separado, com seu próprio
-`package.json`. Usa:
+`package.json`. Um único processo serve o front (`dist/`) e a API (`/api/*`)
+na mesma porta (padrão 3001).
 
-- **SQLite** (módulo `node:sqlite`, embutido no Node desde a 22.5 — sem
-  dependência nativa pra instalar) como banco. Schema em
-  [server/src/schema.ts](server/src/schema.ts).
-- **Sessão por cookie** (token opaco guardado numa tabela `sessions`, não
-  JWT) — ver [server/src/lib/sessao.ts](server/src/lib/sessao.ts). Revogar
-  (desativar usuário, resetar senha) derruba a sessão na hora.
-- **bcryptjs** pra hash de senha (puro JS, sem passo de build nativo).
+- **PostgreSQL** via `pg`. Schema em [server/src/schema.ts](server/src/schema.ts),
+  aplicado a cada início do servidor (idempotente: `CREATE TABLE IF NOT EXISTS`;
+  colunas novas no futuro com `ADD COLUMN IF NOT EXISTS`). Datas ficam como
+  texto ISO, igual ao formato que o front usa.
+- **Sessão por cookie** `gv_sessao` (token opaco guardado na tabela
+  `sessions`, não JWT) — ver [server/src/lib/sessao.ts](server/src/lib/sessao.ts).
+  Trocar a senha ou apagar o usuário derruba a sessão na hora.
+- **bcryptjs** para as senhas, e **limite de tentativas de login**: 5 erros
+  seguidos na mesma conta e mesmo IP (ou 30 no mesmo IP) bloqueiam por 15
+  minutos ([server/src/lib/limiteLogin.ts](server/src/lib/limiteLogin.ts)).
+- O autor gravado no histórico (tratativas, abonos, importações, Notas de
+  Débito) é sempre a conta logada, tirado da sessão no servidor.
 
-A camada de dados do front continua isolada em
-[src/lib/db.ts](src/lib/db.ts) e a de login em [src/lib/auth.ts](src/lib/auth.ts)
-— mesmo princípio de antes (só essas peças, + [src/lib/api.ts](src/lib/api.ts),
-sabem que o backend fala HTTP; as telas não mexem com isso diretamente).
+A camada de dados do front fica isolada em [src/lib/db.ts](src/lib/db.ts), a
+de login em [src/lib/auth.ts](src/lib/auth.ts) e o cliente HTTP em
+[src/lib/api.ts](src/lib/api.ts); as telas não falam HTTP diretamente.
 
-### Isolamento por unidade
+### Migrar do SQLite (servidor Windows antigo) para o PostgreSQL
 
-Cada vale carrega o campo `unidade` (coluna **UNB** da planilha da Ambev, ex.
-"CRBS S/A – CDD Petropolis") — **não confundir com a unidade/filial do LOG20**.
-Um login com perfil "Unidade" só lê/edita vales da própria unidade — isso é
-garantido no **backend** (middleware `requireAuth`/`requireAdmin` +
-`assertUnidadeOwnership`/`unidadeParaFiltro` em
-[server/src/lib/autorizacao.ts](server/src/lib/autorizacao.ts)), não só na
-tela. Essa é a peça que antes era o `firestore.rules`. Admin vê tudo.
+Até dezembro de 2026 o sistema rodava num servidor Windows (serviço NSSM,
+banco SQLite em `C:\gestao-vales\data\gestao_vales.sqlite`). Para levar os
+dados para o PostgreSQL, uma única vez:
 
-### Deploy no servidor da empresa
+```powershell
+cd server
+npm run build
+$env:DATABASE_URL = "postgres://..."            # banco de destino
+node dist/cli/migrar-sqlite.js C:\caminho\gestao_vales.sqlite
+```
 
-1. Instalar Node (22+) no servidor.
-2. Copiar o repo, buildar os dois lados:
-   ```bash
-   npm install && npm run build          # gera dist/ (front)
-   cd server && npm install && npm run build   # gera server/dist/ (API)
-   ```
-3. Rodar `node server/dist/index.js` como **serviço do Windows via NSSM**
-   (sobe sozinho no boot, reinicia sozinho se cair) — ele serve o front
-   (`dist/`) *e* a API (`/api/*`) no mesmo processo/porta.
-4. Variáveis de ambiente do serviço: `PORT` (padrão 3001) e `DB_PATH`
-   apontando pra **fora** da pasta de deploy do código (ex.
-   `C:\gestao-vales\data\gestao_vales.sqlite`) — ver
-   [server/.env.example](server/.env.example).
-5. Instalar **Tailscale** no servidor e na máquina de cada pessoa do
-   financeiro — acesso só pelo tailnet, sem nada exposto na internet.
-6. Backup: tarefa agendada do Windows copiando o arquivo `.sqlite` (+ WAL)
-   pra uma pasta datada, com rotação.
+- O arquivo SQLite é aberto só para leitura; tudo acontece numa transação.
+- Recusa se o PostgreSQL já tiver dados (`--substituir` apaga e copia de novo).
+- No fim confere a quantidade de linhas de cada tabela e o valor total dos
+  vales; se algo não bater, nada fica gravado.
+- As sessões não são copiadas: todos entram de novo uma vez.
+- Use um backup tirado **com o serviço antigo parado** (ou o arquivo de
+  `C:\gestao-vales\backups\`), para não perder o que for feito depois.
+
+### Deploy
+
+O destino é o **Portal LOG20** (solução em Docker, com o banco no PostgreSQL
+do servidor e o login do portal na frente do login do sistema). Em qualquer
+servidor: `npm ci && npm run build` na raiz (front) e em `server/` (API), e
+`node server/dist/index.js` com `DATABASE_URL` definida.
 
 ## Importação
 
@@ -98,6 +118,12 @@ lidas **pelo nome do cabeçalho** (não pela posição), então a planilha pode 
 de ordem/quantidade de colunas entre exportações sem quebrar o import — ver
 [src/lib/constants.ts](src/lib/constants.ts) (`VALE_COL`) e
 [src/lib/xlsx-parser.ts](src/lib/xlsx-parser.ts).
+
+A **unidade** é escolhida na tela de Importação e vale para todas as linhas do
+arquivo (a coluna UNB da planilha é ignorada: o Ginfo e o Promax grafam a
+mesma unidade de jeitos diferentes). Reimportar um mapa preserva o que já foi
+trabalhado nele: status, assinatura, pessoa corrigida, "lançado no Ginfo" e
+observação manual.
 
 Colunas importadas: Vale, UNB (unidade), Data, Emissão Vale, Mapa, Placa (coluna
 "Veículo" na planilha), Motorista + Cód. Motorista, Ajudante ×2 + Cód. Ajudante
@@ -145,7 +171,7 @@ marcador (dias restantes → "Amanhã" → "Hoje" → "Vencido") ao lado do vale
 ## Escala
 
 Volume esperado: ~5 mil vales/mês somando todas as unidades — bem dentro do
-que SQLite resolve sem esforço (índices certos aguentam tranquilamente muito
+que o PostgreSQL resolve sem esforço (índices certos aguentam tranquilamente muito
 mais que isso). Mesmo assim, a tela de Gestão de Vales mantém os mesmos
 cuidados de antes pra não reler a base inteira a cada abertura (ver
 `fetchMapasResumo` em [src/hooks/useVales.ts](src/hooks/useVales.ts)):
@@ -168,9 +194,6 @@ SQL pra esse volume.
 
 ## Próximos passos (em aberto)
 
-- Deploy no servidor real da empresa + Tailscale (feito e testado só local
-  até aqui).
-- Exportação de vales tratados pro Ginfo (autorização de desconto em massa)
-  — ver conversa/plano em andamento.
-- Dashboard/relatórios sobre os vales.
+- Publicar no Portal LOG20 (Dockerfile + manifesto da solução) e migrar os
+  dados do servidor Windows com `migrar-sqlite`.
 - Filtros adicionais na Gestão de Vales (Item Tipo, Ação Transportadora, Ação 1º Nível).
