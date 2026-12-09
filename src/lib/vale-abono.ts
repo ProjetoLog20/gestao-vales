@@ -1,4 +1,4 @@
-import type { Vale, AbonoAgregado } from '@/types'
+import type { Vale, AbonoAgregado, ValeStatus, Assinatura } from '@/types'
 
 // Ação TP "Reprovado" + Ação Ambev "Aprovado" NESSA LINHA = a Ambev abonou
 // esse item específico, não tem cobrança. É por linha, não por mapa/vale:
@@ -32,6 +32,45 @@ const ORDEM_ACAO = ['Aprovado', 'Reprovado', 'Sem ação']
 // isso que gera o abono parcial — ver abonoAgregado acima); quando isso
 // acontece, aparece combinada (ex.: "Aprovado/Reprovado") em vez de
 // escolher um valor qualquer e esconder o resto.
+// Status EFETIVO de um mapa (ver ValeStatus em types/index.ts) — quando
+// TODAS as linhas já foram abonadas pela Ambev (abonoAgregado === 'total'),
+// isso manda mais que o status manual da tratativa. Centralizado aqui (não
+// só em ValesTable.tsx) porque a assinaturaEhForcadaNA abaixo e o filtro em
+// useVales.ts precisam exatamente da mesma conta — foi divergir essas duas
+// contas que causou o mapa "Pendente" 100% abonado aparecer mesmo sem
+// "Abonado Ambev" estar marcado no filtro de Status (bug já corrigido).
+export function statusEfetivo(abono: AbonoAgregado, statusManual: ValeStatus): ValeStatus {
+  return abono === 'total' ? 'abonado_ambev' : statusManual
+}
+
+// Mapa nunca precisa de autorização de desconto assinada (ver Assinatura em
+// types/index.ts) quando: já está Abonado Ambev (manual ou calculado) ou
+// Absorvido (não vai ser descontado de ninguém), OU a placa é de um
+// freteiro cadastrado (ver tela Cadastro — freteiro não tem desconto em
+// folha, então não tem autorização pra colher). `placasFreteiro` vem de
+// fetchFreteiros (ver lib/db.ts).
+export function assinaturaEhForcadaNA(opts: {
+  abono: AbonoAgregado
+  status: ValeStatus
+  placa: string
+  placasFreteiro: Set<string>
+}): boolean {
+  const statusEf = statusEfetivo(opts.abono, opts.status)
+  return statusEf === 'abonado_ambev' || statusEf === 'absorvido' || opts.placasFreteiro.has(opts.placa)
+}
+
+// Valor EFETIVO de Assinatura — "na" por cima do que estiver gravado quando
+// assinaturaEhForcadaNA, senão o valor manual mesmo (ver Vale.assinatura).
+export function assinaturaEfetiva(opts: {
+  abono: AbonoAgregado
+  status: ValeStatus
+  assinatura: Assinatura
+  placa: string
+  placasFreteiro: Set<string>
+}): Assinatura {
+  return assinaturaEhForcadaNA(opts) ? 'na' : opts.assinatura
+}
+
 export function resumirAcoes(valores: (string | null)[]): string {
   const distintos = [...new Set(valores.filter((v): v is string => !!v))]
   distintos.sort((a, b) => {

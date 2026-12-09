@@ -56,6 +56,14 @@ export function primeiroDiaMesISO(): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-01`
 }
 
+// Dia da semana (0 = domingo ... 6 = sábado) de uma data ISO, sem passar por
+// Date "solto" (mesmo motivo de addDiasISO — evita o bug de fuso horário
+// virando o dia errado).
+export function diaDaSemanaISO(dataISO: string): number {
+  const [y, m, d] = dataISO.split('-').map(Number)
+  return new Date(Date.UTC(y, m - 1, d)).getUTCDay()
+}
+
 export function excelSerialToISO(serial: unknown): string | null {
   if (!serial) return null
 

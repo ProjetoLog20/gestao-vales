@@ -1,12 +1,13 @@
 import { NavLink } from 'react-router-dom'
-import { Ticket, Upload, Users, UserCog, ChevronLeft, ChevronRight } from 'lucide-react'
+import { LayoutDashboard, Ticket, Upload, Users, UserCog, ChevronLeft, ChevronRight } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { useAuth } from '@/context/AuthContext'
 
 const navItems = [
-  { to: '/vales',         icon: Ticket,  label: 'Gestão de Vales' },
-  { to: '/importacao',    icon: Upload,  label: 'Importação',     adminOnly: true },
-  { to: '/colaboradores', icon: Users,   label: 'Colaboradores',  adminOnly: true },
+  { to: '/dashboard',     icon: LayoutDashboard, label: 'Dashboard' },
+  { to: '/vales',         icon: Ticket,  label: 'Vales Físicos' },
+  { to: '/importacao',    icon: Upload,  label: 'Importação' },
+  { to: '/cadastro',      icon: Users,   label: 'Cadastro' },
   { to: '/usuarios',      icon: UserCog, label: 'Usuários',       adminOnly: true },
 ]
 

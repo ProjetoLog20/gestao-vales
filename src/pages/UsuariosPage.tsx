@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { UserCog, Plus, Pencil, Check, X, Trash2, Info } from 'lucide-react'
-import { fetchUsuarios, updateUsuario, deleteUsuarioPerfil, fetchUnidadesDistintas } from '@/lib/db'
+import { fetchUsuarios, updateUsuario, deleteUsuarioPerfil, fetchUnidades } from '@/lib/db'
 import { criarUsuario } from '@/lib/criarUsuario'
 import { useAuth } from '@/context/AuthContext'
 import { useToast } from '@/components/ui/use-toast'
@@ -8,46 +8,45 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Badge } from '@/components/ui/badge'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { UnidadeMultiSelect } from '@/components/ui/unidade-multi-select'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Toaster } from '@/components/ui/toaster'
 import type { Usuario, Role } from '@/types'
 
 function mensagemErroCriacao(err: unknown): string {
-  const code = (err as { code?: string })?.code
-  if (code === 'auth/email-already-in-use') return 'Já existe uma conta com esse e-mail.'
-  if (code === 'auth/weak-password') return 'Senha muito fraca — use pelo menos 6 caracteres.'
-  if (code === 'auth/invalid-email') return 'E-mail inválido.'
+  // O backend já devolve mensagem pronta em português (ver apiFetch) —
+  // inclusive pra e-mail duplicado (409 "Já existe um usuário com esse e-mail.").
   return err instanceof Error ? err.message : 'Não foi possível criar o usuário.'
 }
 
 // Tela de administração de acessos — cada login "unidade" só vê os vales da
-// unidade marcada aqui (ver Regras de Segurança, firestore.rules). A conta
-// em si é criada numa instância secundária do Firebase pra não derrubar a
-// sessão do admin logado — ver lib/criarUsuario.ts.
+// unidade marcada aqui (ver middleware de autorização no backend). Criar
+// e remover usuário aqui já cobre login + perfil de uma vez (mesma linha
+// na tabela `usuarios`) — ver lib/criarUsuario.ts.
 export function UsuariosPage() {
   const { toast } = useToast()
   const { user: usuarioLogado } = useAuth()
   const [usuarios, setUsuarios] = useState<Usuario[]>([])
-  const [unidadesSugeridas, setUnidadesSugeridas] = useState<string[]>([])
+  const [unidadesCadastradas, setUnidadesCadastradas] = useState<string[]>([])
   const [loading, setLoading] = useState(true)
 
   const [nome, setNome] = useState('')
   const [email, setEmail] = useState('')
   const [senha, setSenha] = useState('')
   const [role, setRole] = useState<Role>('unidade')
-  const [unidade, setUnidade] = useState('')
+  const [unidades, setUnidades] = useState<string[]>([])
   const [criando, setCriando] = useState(false)
 
   const [editingId, setEditingId] = useState<string | null>(null)
   const [editRole, setEditRole] = useState<Role>('unidade')
-  const [editUnidade, setEditUnidade] = useState('')
+  const [editUnidades, setEditUnidades] = useState<string[]>([])
   const [salvandoEdicao, setSalvandoEdicao] = useState(false)
 
   async function carregar() {
     setLoading(true)
-    const [u, un] = await Promise.all([fetchUsuarios(), fetchUnidadesDistintas()])
+    const [u, un] = await Promise.all([fetchUsuarios(), fetchUnidades()])
     setUsuarios(u)
-    setUnidadesSugeridas(un)
+    setUnidadesCadastradas(un)
     setLoading(false)
   }
 
@@ -55,10 +54,10 @@ export function UsuariosPage() {
 
   async function handleCriar(e: React.FormEvent) {
     e.preventDefault()
-    if (!nome.trim() || !email.trim() || senha.length < 6 || (role === 'unidade' && !unidade.trim())) {
+    if (!nome.trim() || !email.trim() || senha.length < 6 || (role === 'unidade' && unidades.length === 0)) {
       toast({
         title: 'Preencha todos os campos',
-        description: 'Nome, e-mail e senha (mín. 6 caracteres) são obrigatórios' + (role === 'unidade' ? ', e Unidade também pra login de unidade.' : '.'),
+        description: 'Nome, e-mail e senha (mín. 6 caracteres) são obrigatórios' + (role === 'unidade' ? ', e ao menos 1 Unidade também pra login de unidade.' : '.'),
         variant: 'destructive',
       })
       return
@@ -70,9 +69,9 @@ export function UsuariosPage() {
         email: email.trim(),
         senha,
         role,
-        unidade: role === 'admin' ? null : unidade.trim(),
+        unidades: role === 'admin' ? [] : unidades,
       })
-      setNome(''); setEmail(''); setSenha(''); setRole('unidade'); setUnidade('')
+      setNome(''); setEmail(''); setSenha(''); setRole('unidade'); setUnidades([])
       await carregar()
       toast({ title: 'Usuário criado', description: `${email} já pode entrar com a senha definida.` })
     } catch (err) {
@@ -85,17 +84,17 @@ export function UsuariosPage() {
   function startEdit(u: Usuario) {
     setEditingId(u.id)
     setEditRole(u.role)
-    setEditUnidade(u.unidade ?? '')
+    setEditUnidades(u.unidades)
   }
 
   async function saveEdit(u: Usuario) {
-    if (editRole === 'unidade' && !editUnidade.trim()) {
-      toast({ title: 'Informe a unidade', variant: 'destructive' })
+    if (editRole === 'unidade' && editUnidades.length === 0) {
+      toast({ title: 'Informe ao menos 1 unidade', variant: 'destructive' })
       return
     }
     setSalvandoEdicao(true)
     try {
-      await updateUsuario(u.id, { role: editRole, unidade: editRole === 'admin' ? null : editUnidade.trim() })
+      await updateUsuario(u.id, { role: editRole, unidades: editRole === 'admin' ? [] : editUnidades })
       setEditingId(null)
       await carregar()
       toast({ title: 'Usuário atualizado' })
@@ -109,7 +108,7 @@ export function UsuariosPage() {
       toast({ title: 'Não dá pra remover seu próprio acesso por aqui', variant: 'destructive' })
       return
     }
-    if (!confirm(`Remover o acesso de ${u.nome} (${u.email}) ao app? A conta de login continua existindo no Firebase até ser removida manualmente lá (ver aviso acima).`)) return
+    if (!confirm(`Remover o acesso de ${u.nome} (${u.email}) ao app? Apaga login e perfil por completo — não tem como desfazer.`)) return
     await deleteUsuarioPerfil(u.id)
     await carregar()
     toast({ title: 'Acesso removido' })
@@ -134,7 +133,7 @@ export function UsuariosPage() {
           <div className="p-6 space-y-4">
             <div className="flex items-start gap-2 text-xs text-gray-500 dark:text-gray-400 bg-gray-50/50 dark:bg-gray-700/30 rounded-lg p-3 border border-gray-200/30 dark:border-gray-700/30">
               <Info className="h-3.5 w-3.5 mt-0.5 shrink-0 text-blue-500" />
-              Cada login "Unidade" só enxerga os vales da unidade marcada aqui. "Remover" tira o acesso ao app, mas não apaga a conta de login em si — isso precisa ser feito uma vez ou outra direto no painel do Firebase (Authentication).
+              Cada login "Unidade" só enxerga os vales da unidade marcada aqui. "Remover" apaga o acesso por completo — login e perfil juntos, não fica conta órfã pra limpar depois.
             </div>
 
             <form onSubmit={handleCriar} className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -162,17 +161,14 @@ export function UsuariosPage() {
               </div>
               {role === 'unidade' && (
                 <div className="space-y-1 sm:col-span-2">
-                  <label className="text-xs font-medium text-gray-600 dark:text-gray-300">Unidade</label>
-                  <Input
-                    list="unidades-sugeridas-usuarios"
-                    value={unidade}
-                    onChange={e => setUnidade(e.target.value)}
-                    className="h-9"
-                    placeholder="Ex.: CRBS S/A – CDD Petropolis"
+                  <label className="text-xs font-medium text-gray-600 dark:text-gray-300">Unidades (pode marcar mais de uma)</label>
+                  <UnidadeMultiSelect
+                    options={unidadesCadastradas}
+                    value={unidades}
+                    onChange={setUnidades}
+                    placeholder="Selecione a(s) unidade(s)"
+                    emptyText="Nenhuma unidade cadastrada ainda (Cadastro → aba Unidades)"
                   />
-                  <datalist id="unidades-sugeridas-usuarios">
-                    {unidadesSugeridas.map(u => <option key={u} value={u} />)}
-                  </datalist>
                 </div>
               )}
               <div className="sm:col-span-2">
@@ -196,7 +192,7 @@ export function UsuariosPage() {
                 <TableHead>Nome</TableHead>
                 <TableHead>E-mail</TableHead>
                 <TableHead className="text-center">Perfil</TableHead>
-                <TableHead>Unidade</TableHead>
+                <TableHead>Unidades</TableHead>
                 <TableHead className="w-20 text-center">Ações</TableHead>
               </TableRow>
             </TableHeader>
@@ -228,9 +224,16 @@ export function UsuariosPage() {
                         <TableCell className="text-xs">
                           {isEditing
                             ? (editRole === 'unidade'
-                              ? <Input list="unidades-sugeridas-usuarios" className="h-7" value={editUnidade} onChange={e => setEditUnidade(e.target.value)} />
+                              ? (
+                                <UnidadeMultiSelect
+                                  options={unidadesCadastradas}
+                                  value={editUnidades}
+                                  onChange={setEditUnidades}
+                                  className="h-7 w-48"
+                                />
+                              )
                               : <span className="text-muted-foreground">—</span>)
-                            : (u.unidade || '—')
+                            : (u.unidades.length > 0 ? u.unidades.join(', ') : '—')
                           }
                         </TableCell>
                         <TableCell>

@@ -9,6 +9,7 @@ const colorMap: Record<string, string> = {
   orange: 'bg-orange-100 text-orange-800 border-orange-200 dark:bg-orange-950/40 dark:text-orange-400 dark:border-orange-900',
   red:    'bg-red-100 text-red-800 border-red-200 dark:bg-red-950/40 dark:text-red-400 dark:border-red-900',
   teal:   'bg-teal-100 text-teal-800 border-teal-200 dark:bg-teal-950/40 dark:text-teal-400 dark:border-teal-900',
+  purple: 'bg-purple-100 text-purple-800 border-purple-200 dark:bg-purple-950/40 dark:text-purple-400 dark:border-purple-900',
   gray:   'bg-gray-100 text-gray-700 border-gray-200 dark:bg-gray-800/40 dark:text-gray-400 dark:border-gray-700',
 }
 
@@ -16,12 +17,18 @@ const colorMap: Record<string, string> = {
 // em ValeStatus porque nunca é gravado, só calculado na hora de exibir.
 interface StatusBadgeProps {
   status: ValeStatus | 'parcial_ambev'
+  // true quando a placa do mapa é de freteiro cadastrado (ver Freteiro em
+  // types/index.ts) — freteiro não é descontado em folha (RPA), então o
+  // status "tratado" mostra "Desconto RPA" em vez de "Desconto Equipe"
+  // nesse caso. Só troca o rótulo exibido; o valor gravado continua
+  // "tratado" dos dois jeitos.
+  isFreteiro?: boolean
   className?: string
 }
 
-export function StatusBadge({ status, className }: StatusBadgeProps) {
+export function StatusBadge({ status, isFreteiro, className }: StatusBadgeProps) {
   const opt = VALE_STATUS_OPTIONS.find(o => o.value === status)
-  const label = opt?.label ?? status
+  const label = status === 'tratado' && isFreteiro ? 'Desconto RPA' : opt?.label ?? status
   const color = colorMap[opt?.color ?? ''] ?? 'bg-gray-100 text-gray-800 border-gray-200'
 
   return (

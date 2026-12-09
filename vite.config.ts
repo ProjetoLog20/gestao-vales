@@ -12,5 +12,11 @@ export default defineConfig({
   server: {
     port: 5174,
     strictPort: true,
+    // Em dev o backend roda separado (server/, porta própria) — o proxy
+    // deixa o front sempre chamar caminho relativo (/api/...), igual em
+    // produção (mesmo processo/porta servindo os dois, ver server/src/index.ts).
+    proxy: {
+      '/api': 'http://localhost:3001',
+    },
   },
 })

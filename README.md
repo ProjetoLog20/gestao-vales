@@ -1,83 +1,95 @@
 # Gestão de Vales
 
 Layout, login e menu reaproveitados do `painel_multas` (React + Vite + TypeScript
-+ Tailwind + Radix UI). Telas: **Gestão de Vales**, **Importação** (com o cadastro
-de Prazos por unidade), **Colaboradores** e **Usuários** — as três últimas só
-para admin.
++ Tailwind + Radix UI). Telas: **Vales Físicos** (subpáginas Gestão de Vales e
+Abono Futuro — ver seção própria abaixo), **Importação** (com o cadastro
+de Prazos por unidade), **Cadastro** (abas Colaboradores e Freteiros) e
+**Usuários** — as três últimas só para admin.
+
+Backend próprio (Node + Express + SQLite) hospedado num servidor da empresa,
+acessado via Tailscale — ver seção "Backend" abaixo. *(Migrou de Firebase
+pra isso — ver histórico do git/`.claude/plans` se precisar do contexto da
+decisão.)*
 
 ## Rodando localmente
 
+Precisa de 2 processos — o backend e o front, cada um no seu terminal:
+
 ```bash
+# terminal 1 — backend (API + banco SQLite)
+cd server
 npm install
-cp .env.example .env.local   # preencha com as chaves do seu projeto Firebase (ver abaixo)
-npm run dev
+npm run dev          # http://localhost:3001
+
+# terminal 2 — front (Vite, com proxy de /api pro backend acima)
+npm install
+npm run dev          # http://localhost:5174
 ```
 
-Abre em `http://localhost:5173`.
+Abre em `http://localhost:5174`. Não precisa de nenhuma variável de ambiente
+pra rodar local — o banco SQLite é criado sozinho em `server/data/dev.sqlite`
+(gitignored) na primeira vez que o backend sobe.
 
-## Backend (Firebase)
+### Primeiro admin
 
-O app usa **Firestore** (banco) + **Firebase Authentication** (login) + **Firebase
-Hosting** (hospedagem do build), tudo no plano gratuito (Spark). A camada de
-dados fica isolada em [src/lib/db.ts](src/lib/db.ts) e a de login em
-[src/lib/auth.ts](src/lib/auth.ts) — é só essas duas peças (+ o
-[src/lib/firebase.ts](src/lib/firebase.ts) de inicialização) que sabem que o
-backend é o Firebase; as telas não mexem com isso diretamente.
+A tela de Usuários só existe *depois* de alguém já estar logado como admin —
+então o primeiro precisa ser criado direto no banco, uma única vez:
 
-### Configurar um projeto (uma vez só)
-
-1. [console.firebase.google.com](https://console.firebase.google.com) → novo
-   projeto (Google Analytics pode desligar).
-2. **Firestore Database** → criar em **modo produção** (nunca "modo teste") →
-   região `southamerica-east1` (não dá pra trocar depois).
-3. **Authentication** → Sign-in method → ativar **E-mail/Senha**.
-4. **Hosting** → "Vamos começar" (registra o site; o deploy de verdade é via CLI,
-   ver abaixo).
-5. Configurações do projeto (engrenagem) → Geral → "Seus apps" → adicionar app
-   Web → copiar as chaves (`firebaseConfig`) pro `.env.local` (ver `.env.example`).
-6. Publicar as Regras de Segurança e os índices:
-   ```bash
-   npm install -g firebase-tools   # se ainda não tiver
-   firebase login
-   firebase use --add              # escolhe o projeto criado acima
-   firebase deploy --only firestore:rules,firestore:indexes
-   ```
-   As regras ([firestore.rules](firestore.rules)) são o que realmente restringe
-   cada login "unidade" aos próprios vales — não é só o filtro do app.
-
-### Bootstrap do primeiro admin
-
-A tela de Usuários (self-service, ver abaixo) só existe *depois* de alguém já
-estar logado como admin — então o primeiro precisa ser criado manualmente, uma
-única vez:
-
-1. Firebase Console → Authentication → Users → **Add user** (e-mail + senha).
-2. Firestore Database → coleção `usuarios` → novo documento com **ID = o uid**
-   gerado no passo 1 → campos: `nome` (string), `email` (string, igual ao do
-   passo 1), `role: "admin"`, `unidade: null`, `criadoEm` (string ISO, ex.
-   `2026-01-01T00:00:00.000Z`).
+```bash
+cd server
+npx tsx scripts/seed-admin.ts seu@email.com suaSenha "Seu Nome"
+```
 
 Depois disso, logue com essa conta e crie os demais usuários (admins e um por
-pessoa de cada unidade) pela tela **Usuários** — ela cria a conta de login e o
-perfil de uma vez, sem precisar voltar ao painel do Firebase para o dia a dia.
+pessoa de cada unidade) pela tela **Usuários**.
 
-### Deploy
+## Backend (servidor próprio)
 
-```bash
-npm run build
-firebase deploy
-```
+Vive em [server/](server) — projeto Node/TypeScript separado, com seu próprio
+`package.json`. Usa:
 
-Publica o build (`dist/`) no Firebase Hosting e as regras/índices do Firestore
-juntos. Pra publicar só o site: `firebase deploy --only hosting`.
+- **SQLite** (módulo `node:sqlite`, embutido no Node desde a 22.5 — sem
+  dependência nativa pra instalar) como banco. Schema em
+  [server/src/schema.ts](server/src/schema.ts).
+- **Sessão por cookie** (token opaco guardado numa tabela `sessions`, não
+  JWT) — ver [server/src/lib/sessao.ts](server/src/lib/sessao.ts). Revogar
+  (desativar usuário, resetar senha) derruba a sessão na hora.
+- **bcryptjs** pra hash de senha (puro JS, sem passo de build nativo).
 
-## Acesso por unidade
+A camada de dados do front continua isolada em
+[src/lib/db.ts](src/lib/db.ts) e a de login em [src/lib/auth.ts](src/lib/auth.ts)
+— mesmo princípio de antes (só essas peças, + [src/lib/api.ts](src/lib/api.ts),
+sabem que o backend fala HTTP; as telas não mexem com isso diretamente).
+
+### Isolamento por unidade
 
 Cada vale carrega o campo `unidade` (coluna **UNB** da planilha da Ambev, ex.
 "CRBS S/A – CDD Petropolis") — **não confundir com a unidade/filial do LOG20**.
-Um login com perfil "Unidade" só lê/edita vales da própria unidade; isso é
-garantido nas Regras de Segurança do Firestore (`firestore.rules`), não só na
-tela. Admin vê tudo.
+Um login com perfil "Unidade" só lê/edita vales da própria unidade — isso é
+garantido no **backend** (middleware `requireAuth`/`requireAdmin` +
+`assertUnidadeOwnership`/`unidadeParaFiltro` em
+[server/src/lib/autorizacao.ts](server/src/lib/autorizacao.ts)), não só na
+tela. Essa é a peça que antes era o `firestore.rules`. Admin vê tudo.
+
+### Deploy no servidor da empresa
+
+1. Instalar Node (22+) no servidor.
+2. Copiar o repo, buildar os dois lados:
+   ```bash
+   npm install && npm run build          # gera dist/ (front)
+   cd server && npm install && npm run build   # gera server/dist/ (API)
+   ```
+3. Rodar `node server/dist/index.js` como **serviço do Windows via NSSM**
+   (sobe sozinho no boot, reinicia sozinho se cair) — ele serve o front
+   (`dist/`) *e* a API (`/api/*`) no mesmo processo/porta.
+4. Variáveis de ambiente do serviço: `PORT` (padrão 3001) e `DB_PATH`
+   apontando pra **fora** da pasta de deploy do código (ex.
+   `C:\gestao-vales\data\gestao_vales.sqlite`) — ver
+   [server/.env.example](server/.env.example).
+5. Instalar **Tailscale** no servidor e na máquina de cada pessoa do
+   financeiro — acesso só pelo tailnet, sem nada exposto na internet.
+6. Backup: tarefa agendada do Windows copiando o arquivo `.sqlite` (+ WAL)
+   pra uma pasta datada, com rotação.
 
 ## Importação
 
@@ -99,6 +111,28 @@ correto. Por isso o parser compara cabeçalhos ignorando acentos/símbolos (func
 nos dois casos) e não mexe nos valores das células. Se um cabeçalho não for
 encontrado, a tela mostra qual coluna está faltando.
 
+## Abono Futuro
+
+Vale faturado indevidamente: já entrou num boleto da Ambev (não tem mais como
+tirar de lá), mas a cobrança é considerada indevida e também não pode ser
+descontada do colaborador. Escolher o status **"Abono Futuro"** na tratativa
+de um mapa (dentro de Gestão de Vales) cria, nos bastidores, um controle de
+saldo a recuperar junto à Ambev — gerido na subpágina **Abono Futuro**.
+
+Esse status é diferente dos outros nesse ponto: o mapa **continua** aparecendo
+na visão padrão de Gestão de Vales (ele ainda compõe o boleto que já faturou,
+não é algo arquivado) *e* passa a aparecer também em Abono Futuro, por outro
+motivo — gerir o crédito pendente. Ver
+[server/src/routes/vales.ts](server/src/routes/vales.ts) (otimização "só em
+aberto" inclui `abono_futuro`) e
+[server/src/routes/abonosFuturos.ts](server/src/routes/abonosFuturos.ts).
+
+Saldo pendente = valor indevido − soma das recuperações registradas (desconto
+no boleto ou compensação futura). Só conta como recuperado com uma evidência
+registrada ali — nunca só por promessa de resolução da Ambev. O abono futuro
+só pode ser encerrado manualmente (sem fechamento automático ao saldo zerar),
+pra deixar explícito que alguém confirmou a recuperação.
+
 ## Prazo no Promax
 
 Cada unidade da Ambev dá um prazo (em dias corridos, a partir da Emissão do
@@ -108,45 +142,35 @@ Importação (não vem de planilha nenhuma). A tabela de Gestão de Vales mostra
 marcador (dias restantes → "Amanhã" → "Hoje" → "Vencido") ao lado do vale — ver
 [src/lib/prazo.ts](src/lib/prazo.ts).
 
-## Escala e cota gratuita
+## Escala
 
-O Firestore no plano gratuito (Spark) cobra por **leitura/escrita por dia**, não
-por volume total guardado (armazenamento não costuma ser o limite — mesmo
-dezenas de milhares de vales ocupam pouco espaço). *(Confira os números atuais
-na página oficial de preços do Firebase — mudam de vez em quando; na época
-desta migração eram por volta de 50 mil leituras e 20 mil escritas/dia.)*
+Volume esperado: ~5 mil vales/mês somando todas as unidades — bem dentro do
+que SQLite resolve sem esforço (índices certos aguentam tranquilamente muito
+mais que isso). Mesmo assim, a tela de Gestão de Vales mantém os mesmos
+cuidados de antes pra não reler a base inteira a cada abertura (ver
+`fetchMapasResumo` em [src/hooks/useVales.ts](src/hooks/useVales.ts)):
 
-O que mais custa leitura aqui é abrir a tela de Gestão de Vales — ela carrega
-os vales relevantes pro navegador e só depois agrupa/pagina ali (o Firestore não
-tem `GROUP BY`). Duas coisas já reduzem isso bastante:
+- A busca já vem restrita à unidade de quem está logado, direto na consulta
+  (`GET /api/vales` — ver [server/src/routes/vales.ts](server/src/routes/vales.ts)).
+- Por padrão só carrega os casos ainda em aberto (Pendente/Em Análise/Abono
+  Futuro — esse último continua "em aberto" aqui porque o mapa continua
+  compondo o boleto que já faturou); "Ver histórico completo" abre com o mês
+  corrente preenchido, não sem limite de período — bate com o jeito que o
+  time realmente usa isso (conferir o que compôs um título ao fechar o mês).
+- Filtrar por Título ignora esses dois de propósito (busca específica, pode
+  ser de um mês já fechado) — ver a ordem de prioridade completa no
+  comentário de `fetchMapasResumo`.
 
-- **A busca já vem restrita à unidade de quem está logado** (não é só filtro
-  de tela — ver Regras de Segurança acima).
-- **Por padrão só carrega os casos ainda em aberto** (Pendente/Em Análise) —
-  o histórico já tratado só é lido quando alguém clica em "Ver histórico
-  completo". Isso é feito na própria consulta ao Firestore (`where status in
-  [...]`), não só escondendo linha na tela.
-- **"Ver histórico completo" abre com o mês corrente preenchido**, não sem
-  limite nenhum de período — bate com o jeito que o time realmente usa isso
-  (conferir o que compôs um título ao fechar o mês). O período (De/Até)
-  também vira restrição direto na consulta, ajustável pra ver outro mês.
-- **Filtrar por Título ignora esses dois** de propósito — é uma busca
-  específica (achar o que compõe um boleto já fechado, que quase sempre está
-  fora do "em aberto" e pode ser de um mês anterior), então consulta só pelos
-  títulos escolhidos, não pelo período/status. Ver `fetchMapasResumo` em
-  [src/hooks/useVales.ts](src/hooks/useVales.ts) pra a ordem de prioridade
-  completa (título → período → em aberto → tudo).
-- A lista de títulos do filtro (funil na coluna Título) é escopada pela
-  unidade e buscada só 1x por carregamento de página, não a cada clique.
-
-Se o volume crescer muito mesmo assim (bem mais que ~5 mil vales/mês somando
-todas as unidades), o próximo passo natural é uma coleção pré-agregada por
-mapa (resumo já pronto, sem precisar reler item por item) com paginação de
-verdade no servidor (`orderBy`+`startAfter` em vez de carregar tudo e paginar
-no navegador) — ainda não foi feito porque não é necessário na escala atual.
+A agregação por mapa (somar valor, calcular abono/status efetivo) continua
+acontecendo no navegador, não no SQL — é lógica fina já testada (ver
+[src/lib/vale-abono.ts](src/lib/vale-abono.ts)) que não compensa reescrever em
+SQL pra esse volume.
 
 ## Próximos passos (em aberto)
 
+- Deploy no servidor real da empresa + Tailscale (feito e testado só local
+  até aqui).
+- Exportação de vales tratados pro Ginfo (autorização de desconto em massa)
+  — ver conversa/plano em andamento.
 - Dashboard/relatórios sobre os vales.
 - Filtros adicionais na Gestão de Vales (Item Tipo, Ação Transportadora, Ação 1º Nível).
-- Exportação da grade filtrada para xlsx (o painel_multas já tem um exemplo disso).

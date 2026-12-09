@@ -22,7 +22,15 @@ export interface ParsedVale {
   item: string
   acaoTransportadora: string
   acao1Nivel: string
+  // Justificativa escrita quando reprova no Promax — a da transportadora
+  // (TP) é a que ela mesma registra ao reprovar; a da Ambev é a dela (ver
+  // VALE_COL em constants.ts, mesmo padrão de occurrence do Ajudante).
+  justificativaTp: string | null
+  justificativaAmbev: string | null
   titulo: string | null
+  // Vencimento do boleto (ISO YYYY-MM-DD) — vem direto da Ambev, mesmo valor
+  // repetido em toda linha do título (ver Nota de Débito).
+  dataVencimento: string | null
 }
 
 export interface ParseResult {
@@ -31,11 +39,74 @@ export interface ParseResult {
   fileName: string
 }
 
+// Parser de CSV próprio (em vez de XLSX.read pra esse caso) — o parser de
+// CSV do SheetJS tenta adivinhar o tipo de cada célula (número/data) sem
+// saber que o arquivo é em formato brasileiro, e erra os dois: lê "320,00"
+// como 32000 (trata a vírgula decimal como separador de milhar, igual seria
+// em "320,00" no padrão americano) e uma data "03/11/2026" vira "3/10/26"
+// (interpreta como MM/DD, não DD/MM). Fazendo o split manual, toda célula
+// chega como texto puro, exatamente como está no arquivo, e quem interpreta
+// o formato é sempre toNum/excelSerialToISO abaixo — que já sabem ler os
+// dois formatos (string OU número) e já tratam vírgula decimal corretamente.
+function detectarDelimitador(texto: string): string {
+  const primeiraLinha = texto.split(/\r?\n/, 1)[0] ?? ''
+  const pontoVirgula = (primeiraLinha.match(/;/g) ?? []).length
+  const virgula = (primeiraLinha.match(/,/g) ?? []).length
+  return pontoVirgula >= virgula ? ';' : ','
+}
+
+function parseCsvTexto(textoOriginal: string): string[][] {
+  const texto = textoOriginal.charCodeAt(0) === 0xfeff ? textoOriginal.slice(1) : textoOriginal
+  const delimitador = detectarDelimitador(texto)
+  const linhas: string[][] = []
+  let linhaAtual: string[] = []
+  let campo = ''
+  let dentroDeAspas = false
+
+  for (let i = 0; i < texto.length; i++) {
+    const c = texto[i]
+    if (dentroDeAspas) {
+      if (c === '"') {
+        if (texto[i + 1] === '"') { campo += '"'; i++ } else dentroDeAspas = false
+      } else {
+        campo += c
+      }
+    } else if (c === '"') {
+      dentroDeAspas = true
+    } else if (c === delimitador) {
+      linhaAtual.push(campo); campo = ''
+    } else if (c === '\n') {
+      linhaAtual.push(campo); linhas.push(linhaAtual); linhaAtual = []; campo = ''
+    } else if (c !== '\r') {
+      campo += c
+    }
+  }
+  if (campo.length > 0 || linhaAtual.length > 0) { linhaAtual.push(campo); linhas.push(linhaAtual) }
+
+  return linhas
+}
+
+// `file.text()` sempre decodifica como UTF-8 — mas o Ginfo/Promax às vezes
+// exporta CSV em Windows-1252 (ANSI, acentuado de 1 byte só), o encoding de
+// planilha mais comum no Brasil. UTF-8 lendo um arquivo Windows-1252 não dá
+// erro nenhum: só troca cada acento por um "�" (replacement character),
+// silenciosamente — por isso decodifica os bytes crus manualmente e tenta
+// UTF-8 primeiro (`fatal: true` força erro se não for UTF-8 válido de
+// verdade), caindo pra Windows-1252 só se isso falhar.
+async function decodificarTexto(file: File): Promise<string> {
+  const bytes = await file.arrayBuffer()
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(bytes)
+  } catch {
+    return new TextDecoder('windows-1252').decode(bytes)
+  }
+}
+
 async function readRows(file: File): Promise<unknown[][]> {
   const isCsv = file.name.toLowerCase().endsWith('.csv')
-  const wb = isCsv
-    ? XLSX.read(await file.text(), { type: 'string' })
-    : XLSX.read(await file.arrayBuffer(), { type: 'array', cellDates: false })
+  if (isCsv) return parseCsvTexto(await decodificarTexto(file))
+
+  const wb = XLSX.read(await file.arrayBuffer(), { type: 'array', cellDates: false })
   const ws = wb.Sheets[wb.SheetNames[0]]
   return XLSX.utils.sheet_to_json(ws, { header: 1, defval: '', raw: true }) as unknown[][]
 }
@@ -122,16 +193,20 @@ export async function parseValesFile(file: File): Promise<ParseResult> {
       emissaoVale:         excelSerialToISO(r[C.EMISSAO_VALE]),
       mapa:                toStr(r[C.MAPA]),
       placa:               toStr(r[C.PLACA]).toUpperCase(),
-      motorista:           toStr(r[C.MOTORISTA]),
+      // Nome de motorista/ajudante sempre em caixa alta, mesmo que a
+      // planilha da Ambev venha em caixa baixa/mista — padroniza a exibição
+      // e a busca (ver ValesFilters) independente de como cada exportação
+      // grava o nome.
+      motorista:           toStr(r[C.MOTORISTA]).toUpperCase(),
       // Cód. Motorista/Ajudante é o mesmo código da coluna PROMAX do cadastro
       // de colaboradores (Ginfo) — ver Colaborador em types/index.ts. Guardado
       // pra bater com o cadastro oficial quando os vales tratados forem
       // exportados de volta pro Ginfo, e pra alimentar o seletor de correção
       // de motorista/ajudante na tela de Gestão de Vales.
       codMotorista:        toStr(r[C.COD_MOTORISTA]) || null,
-      ajudante1:           toStr(r[C.AJUDANTE_1]) || null,
+      ajudante1:           toStr(r[C.AJUDANTE_1]).toUpperCase() || null,
       codAjudante1:        toStr(r[C.COD_AJUDANTE_1]) || null,
-      ajudante2:           toStr(r[C.AJUDANTE_2]) || null,
+      ajudante2:           toStr(r[C.AJUDANTE_2]).toUpperCase() || null,
       codAjudante2:        toStr(r[C.COD_AJUDANTE_2]) || null,
       valor:               toNum(r[C.VALOR]),
       itemTipo:            toStr(r[C.ITEM_TIPO]),
@@ -140,7 +215,10 @@ export async function parseValesFile(file: File): Promise<ParseResult> {
       item:                toStr(r[C.ITEM]),
       acaoTransportadora:  toStr(r[C.ACAO_TRANSPORTADORA]),
       acao1Nivel:          toStr(r[C.ACAO_1_NIVEL]),
+      justificativaTp:     toStr(r[C.JUSTIFICATIVA_TP]) || null,
+      justificativaAmbev:  toStr(r[C.JUSTIFICATIVA_AMBEV]) || null,
       titulo:              toStr(r[C.TITULO]) || null,
+      dataVencimento:      excelSerialToISO(r[C.DATA_VENCIMENTO]),
     })
   }
 

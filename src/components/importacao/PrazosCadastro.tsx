@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react'
 import { Clock, Pencil, Check, X, Trash2, Plus } from 'lucide-react'
-import { fetchPrazos, fetchUnidadesDistintas, upsertPrazo, deletePrazo } from '@/lib/db'
+import { fetchPrazos, fetchUnidades, upsertPrazo, deletePrazo } from '@/lib/db'
 import { useToast } from '@/components/ui/use-toast'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import type { Prazo } from '@/types'
 
@@ -14,7 +15,7 @@ import type { Prazo } from '@/types'
 export function PrazosCadastro() {
   const { toast } = useToast()
   const [prazos, setPrazos] = useState<Prazo[]>([])
-  const [unidadesSugeridas, setUnidadesSugeridas] = useState<string[]>([])
+  const [unidadesCadastradas, setUnidadesCadastradas] = useState<string[]>([])
   const [loading, setLoading] = useState(true)
 
   const [novaUnidade, setNovaUnidade] = useState('')
@@ -26,9 +27,9 @@ export function PrazosCadastro() {
 
   async function carregar() {
     setLoading(true)
-    const [p, u] = await Promise.all([fetchPrazos(), fetchUnidadesDistintas()])
+    const [p, u] = await Promise.all([fetchPrazos(), fetchUnidades()])
     setPrazos(p)
-    setUnidadesSugeridas(u)
+    setUnidadesCadastradas(u)
     setLoading(false)
   }
 
@@ -94,17 +95,15 @@ export function PrazosCadastro() {
 
         <form onSubmit={handleAdicionar} className="flex flex-wrap items-end gap-3">
           <div className="flex-1 min-w-[220px] space-y-1">
-            <label className="text-xs font-medium text-gray-600 dark:text-gray-300">Unidade (UNB)</label>
-            <Input
-              list="unidades-sugeridas"
-              placeholder="Ex.: CRBS S/A – CDD Petropolis"
-              value={novaUnidade}
-              onChange={e => setNovaUnidade(e.target.value)}
-              className="h-9"
-            />
-            <datalist id="unidades-sugeridas">
-              {unidadesSugeridas.map(u => <option key={u} value={u} />)}
-            </datalist>
+            <label className="text-xs font-medium text-gray-600 dark:text-gray-300">Unidade</label>
+            <Select value={novaUnidade} onValueChange={setNovaUnidade}>
+              <SelectTrigger className="h-9"><SelectValue placeholder="Selecione a unidade" /></SelectTrigger>
+              <SelectContent>
+                {unidadesCadastradas.length === 0
+                  ? <div className="px-2 py-1.5 text-xs text-muted-foreground">Nenhuma unidade cadastrada ainda</div>
+                  : unidadesCadastradas.map(u => <SelectItem key={u} value={u}>{u}</SelectItem>)}
+              </SelectContent>
+            </Select>
           </div>
           <div className="w-32 space-y-1">
             <label className="text-xs font-medium text-gray-600 dark:text-gray-300">Prazo (dias)</label>

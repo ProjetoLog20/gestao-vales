@@ -1,159 +1,177 @@
-import {
-  collection, doc, getDoc, getDocs, addDoc, setDoc, updateDoc, deleteDoc,
-  query, where, orderBy,
-  type QueryDocumentSnapshot, type DocumentSnapshot,
-} from 'firebase/firestore'
-import { db } from './firebase'
-import { LoteEscrita } from './firestore-batch'
-import type { Vale, Importacao, Tratativa, ValeStatus, Colaborador, Prazo, Usuario, Role } from '@/types'
+import { apiFetch } from './api'
+import type {
+  Vale, Importacao, Tratativa, ValeStatus, Assinatura, Colaborador, Prazo, Freteiro, Usuario,
+  AbonoFuturoResumo, AbonoFuturoRecuperacao, NotaDebitoResumo, NotaDebitoDetalhe,
+} from '@/types'
 import type { ParsedVale, ParsedColaborador } from './xlsx-parser'
 
-// ── Persistência (Firestore) ────────────────────────────────────────────────
-// Substitui o Dexie/IndexedDB local — os dados agora ficam no Firebase, e o
-// acesso por unidade é controlado nas Regras de Segurança (ver
-// firestore.rules na raiz do projeto), não só no filtro que roda aqui. Ver
-// README pro contexto da migração.
-//
-// Esse arquivo mantém os mesmos nomes/assinaturas de função de antes (era o
-// ponto de partida do design: trocar só isso e o hook useVales, sem mexer
-// nas telas).
-
-const valesCol = collection(db, 'vales')
-const importacoesCol = collection(db, 'importacoes')
-const tratativasCol = collection(db, 'tratativas')
-const colaboradoresCol = collection(db, 'colaboradores')
-const prazosCol = collection(db, 'prazos')
-const usuariosCol = collection(db, 'usuarios')
-
-function docData<T>(snap: QueryDocumentSnapshot | DocumentSnapshot): T {
-  return { id: snap.id, ...snap.data() } as T
-}
-
-function chunk<T>(arr: T[], tamanho: number): T[][] {
-  const partes: T[][] = []
-  for (let i = 0; i < arr.length; i += tamanho) partes.push(arr.slice(i, i + tamanho))
-  return partes
-}
+// ── Persistência (backend próprio — ver plano de migração em .claude/plans) ─
+// Substituiu o Firestore. Mantém os MESMOS nomes/assinaturas de função de
+// antes de propósito — nenhum componente/hook/página que já importa daqui
+// precisou mudar uma linha; só o que está dentro de cada função trocou
+// (chamada HTTP pro backend em vez do SDK do Firestore). O isolamento por
+// unidade (antes garantido pelas Regras de Segurança do Firestore) agora é
+// garantido no backend (ver server/src/middleware/auth.ts e
+// lib/autorizacao.ts) — este arquivo não reforça nada disso, só repassa.
 
 // ── Vales ────────────────────────────────────────────────────────────────
 
-// Um mapa pode ocupar várias linhas na tabela de vales (uma por item cobrado)
-// e o número do vale nelas pode até mudar entre importações — a tratativa é
-// sempre feita e consultada pelo mapa.
 export async function fetchMapaGroup(mapa: string): Promise<Vale[]> {
-  const snap = await getDocs(query(valesCol, where('mapa', '==', mapa)))
-  const linhas = snap.docs.map(d => docData<Vale>(d))
-  // Firestore não tem ID autoincremento ordenável como o Dexie tinha — a
-  // ordem original dos itens é preservada em itemIndex (ver importVales).
-  return linhas.sort((a, b) => a.itemIndex - b.itemIndex)
+  return apiFetch<Vale[]>(`/api/vales/mapa/${encodeURIComponent(mapa)}`)
+}
+
+// Data do vale mais recente já faturado (com título) nessa unidade — ver
+// comentário em server/src/routes/vales.ts. `unidade` só importa pro admin
+// (obrigatório pra ele); "unidade" ignora e usa sempre a própria.
+export async function fetchUltimoFaturamento(unidade?: string): Promise<{ unidade: string; data: string | null }> {
+  const params = unidade ? `?unidade=${encodeURIComponent(unidade)}` : ''
+  return apiFetch(`/api/vales/ultimo-faturamento${params}`)
+}
+
+// Vales crus (não agregados por mapa, TODOS os status — dateFrom sozinho já
+// tira a restrição padrão de "só em aberto", ver GET /api/vales no backend)
+// com Data a partir da informada, ou tudo se omitido (nunca teve
+// faturamento ainda) — usado só pra montar o resumo do ciclo aberto (ver
+// CicloAbertoCards.tsx).
+export async function fetchValesDesde(dateFrom?: string): Promise<Vale[]> {
+  const params = dateFrom ? `?dateFrom=${encodeURIComponent(dateFrom)}` : ''
+  return apiFetch<Vale[]>(`/api/vales${params}`)
 }
 
 export async function fetchTratativas(mapa: string): Promise<Tratativa[]> {
-  const snap = await getDocs(query(tratativasCol, where('mapa', '==', mapa), orderBy('criadoEm', 'desc')))
-  return snap.docs.map(d => docData<Tratativa>(d))
+  return apiFetch<Tratativa[]>(`/api/tratativas/${encodeURIComponent(mapa)}`)
 }
 
-// Registra uma tratativa (troca de status e/ou follow-up) e propaga o novo
-// status para todas as linhas do mapa, num lote só (equivalente à transação
-// que isso era no Dexie).
 export async function registrarTratativa(
   mapa: string,
   statusNovo: ValeStatus,
   observacao: string,
   usuarioEmail: string | null,
 ): Promise<void> {
-  const snap = await getDocs(query(valesCol, where('mapa', '==', mapa)))
-  const linhas = snap.docs.map(d => docData<Vale>(d))
-  const statusAnterior = linhas[0]?.status ?? 'pendente'
-  const unidade = linhas[0]?.unidade ?? ''
-
-  const lote = new LoteEscrita(db)
-  for (const d of snap.docs) {
-    await lote.update(d.ref, { status: statusNovo })
-  }
-  await lote.set(doc(tratativasCol), {
-    mapa,
-    unidade,
-    statusAnterior,
-    statusNovo,
-    observacao: observacao.trim() || null,
-    usuarioEmail,
-    criadoEm: new Date().toISOString(),
+  await apiFetch('/api/tratativas', {
+    method: 'POST',
+    body: JSON.stringify({ mapa, statusNovo, observacao, usuarioEmail }),
   })
-  await lote.commit()
+}
+
+export async function registrarAssinatura(mapa: string, assinatura: Assinatura): Promise<void> {
+  await apiFetch(`/api/vales/mapa/${encodeURIComponent(mapa)}/assinatura`, {
+    method: 'PUT',
+    body: JSON.stringify({ assinatura }),
+  })
 }
 
 export type PessoaVeloCampo = 'motorista' | 'ajudante1' | 'ajudante2'
 
-// Corrige o nome (e o código) do motorista/ajudante de um mapa quando o
-// relatório de vales (sistema Ambev) trouxe errado. `colaborador` vem do
-// cadastro oficial (Ginfo, ver Colaborador em types/index.ts) — o PROMAX
-// dele vira o Cód. Motorista/Ajudante do vale, pra bater com o Ginfo quando
-// os vales tratados forem exportados de volta pra lá. `null` só é válido
-// pra ajudante (motorista é sempre obrigatório).
-//
-// Assim como o status de tratativa, aplica em todas as linhas do mapa (não
-// só uma). Diferente do resto dos campos vindos da planilha, essa correção
-// fica marcada (campo "Corrigido") e uma reimportação do mesmo mapa NÃO a
-// sobrescreve — ver importVales abaixo. Pra voltar a confiar no que a Ambev
-// mandar na próxima importação, ver restaurarPessoaVale.
 export async function corrigirPessoaVale(
   mapa: string,
   campo: PessoaVeloCampo,
   colaborador: Colaborador | null,
 ): Promise<void> {
-  const patch = campo === 'motorista'
-    ? { motorista: colaborador?.nome ?? '', codMotorista: colaborador?.promax ?? null, motoristaCorrigido: true }
-    : campo === 'ajudante1'
-      ? { ajudante1: colaborador?.nome ?? null, codAjudante1: colaborador?.promax ?? null, ajudante1Corrigido: true }
-      : { ajudante2: colaborador?.nome ?? null, codAjudante2: colaborador?.promax ?? null, ajudante2Corrigido: true }
-
-  const snap = await getDocs(query(valesCol, where('mapa', '==', mapa)))
-  const lote = new LoteEscrita(db)
-  for (const d of snap.docs) await lote.update(d.ref, patch)
-  await lote.commit()
+  const corpo = colaborador ? { nome: colaborador.nome, promax: colaborador.promax } : null
+  await apiFetch(`/api/vales/mapa/${encodeURIComponent(mapa)}/pessoa/${campo}`, {
+    method: 'PUT',
+    body: JSON.stringify({ colaborador: corpo }),
+  })
 }
 
-// Remove a proteção contra reimportação de um campo corrigido (não mexe no
-// nome/código atual, só desmarca a flag) — a próxima importação dessa
-// planilha volta a preencher esse campo com o que vier da Ambev.
 export async function restaurarPessoaVale(mapa: string, campo: PessoaVeloCampo): Promise<void> {
-  const flag = `${campo}Corrigido` as const
-  const snap = await getDocs(query(valesCol, where('mapa', '==', mapa)))
-  const lote = new LoteEscrita(db)
-  for (const d of snap.docs) await lote.update(d.ref, { [flag]: false })
-  await lote.commit()
+  await apiFetch(`/api/vales/mapa/${encodeURIComponent(mapa)}/pessoa/${campo}`, { method: 'DELETE' })
 }
 
-// Títulos de boleto distintos que já existem na base — alimenta o checklist
-// do filtro por Título na tabela de vales (ver TituloFilterButton.tsx),
-// igual ao autofiltro do Excel listando os valores que aparecem na coluna.
-// Escopado pela unidade de quem chama — um login "unidade" só precisa (e só
-// pode, pelas Regras de Segurança) ver os títulos dos próprios vales, e isso
-// evita escanear a coleção inteira (leitura tem custo no Firestore — ver
-// README, seção de escala).
-export async function fetchTitulosDistintos(caller: { role: Role; unidade: string | null }): Promise<string[]> {
-  const alvo = caller.role === 'admin' ? valesCol : query(valesCol, where('unidade', '==', caller.unidade ?? ''))
-  const snap = await getDocs(alvo)
-  const distintos = new Set<string>()
-  snap.forEach(d => {
-    const titulo = d.data().titulo
-    if (titulo) distintos.add(titulo)
+// "Já lançado no Ginfo" — marcado automaticamente ao exportar (ver
+// lib/ginfo-export.ts), editável à mão na tratativa (TratativaPanel.tsx).
+export async function marcarGinfo(mapa: string, lancado: boolean): Promise<void> {
+  await apiFetch(`/api/vales/mapa/${encodeURIComponent(mapa)}/ginfo`, {
+    method: 'PUT',
+    body: JSON.stringify({ lancado }),
   })
-  return [...distintos].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }))
 }
 
-// Unidades que já apareceram em algum vale importado — alimenta a sugestão
-// (datalist) no cadastro de Prazo e na tela de Usuários, pra reduzir risco
-// de digitar a unidade errada e nunca casar com nenhum vale.
+// Observação manual pro export do Ginfo (ver lib/ginfo-export.ts) —
+// `observacao` null/vazio volta a gerar o texto sozinho a partir da
+// quantidade de cada produto (comportamento padrão).
+export async function registrarObservacaoManual(mapa: string, observacao: string | null): Promise<void> {
+  await apiFetch(`/api/vales/mapa/${encodeURIComponent(mapa)}/observacao`, {
+    method: 'PUT',
+    body: JSON.stringify({ observacao }),
+  })
+}
+
+// `unidade` é a "unidade em foco" da tela (ver cicloUnidade em ValesPage.tsx)
+// — null (admin ou usuário com 2+ unidades sem escolher nenhuma ainda) nunca
+// chama o backend, só devolve lista vazia: evita misturar título de várias
+// unidades sem pedir (ver TituloFilterButton.tsx).
+export async function fetchTitulosDistintos(unidade: string | null): Promise<string[]> {
+  if (!unidade) return []
+  return apiFetch<string[]>(`/api/vales/titulos?unidade=${encodeURIComponent(unidade)}`)
+}
+
 export async function fetchUnidadesDistintas(): Promise<string[]> {
-  const snap = await getDocs(valesCol)
-  const distintas = new Set<string>()
-  snap.forEach(d => {
-    const unidade = d.data().unidade
-    if (unidade) distintas.add(unidade)
+  return apiFetch<string[]>('/api/vales/unidades')
+}
+
+// ── Unidades (registro padronizado — tela Cadastro, aba Unidades) ──────────
+// Fonte única de nome de unidade: Usuários, Prazos e o seletor de unidade na
+// importação de vales/colaboradores usam isso, não mais texto livre (ver
+// comentário em server/src/schema.ts).
+
+export async function fetchUnidades(): Promise<string[]> {
+  return apiFetch<string[]>('/api/unidades')
+}
+
+export async function addUnidade(nome: string): Promise<void> {
+  await apiFetch('/api/unidades', { method: 'POST', body: JSON.stringify({ nome }) })
+}
+
+export async function removeUnidade(nome: string): Promise<void> {
+  await apiFetch(`/api/unidades/${encodeURIComponent(nome)}`, { method: 'DELETE' })
+}
+
+export interface ApagarDadosUnidadeResumo {
+  vales: number
+  tratativas: number
+  abonosFuturos: number
+  notasDebito: number
+  colaboradores: number
+  freteiros: number
+}
+
+// Apaga vales/tratativas/abonos futuros/ND/colaboradores/freteiros dessa
+// unidade (pra reimportar do zero) — não mexe na unidade em si nem no prazo
+// cadastrado pra ela. Sem volta.
+export async function apagarDadosUnidade(nome: string): Promise<ApagarDadosUnidadeResumo> {
+  return apiFetch<ApagarDadosUnidadeResumo>(`/api/unidades/${encodeURIComponent(nome)}/dados`, { method: 'DELETE' })
+}
+
+export interface ApagarValesPeriodoResumo {
+  vales: number
+  tratativas: number
+  abonosFuturos: number
+  notasDebito: number
+}
+
+// Apaga vales por período (coluna Data) — pra reimportar do zero sem
+// duplicar. `unidade` vazia/omitida apaga o período em todas as unidades.
+// `incluirSemData` também apaga vale importado sem Data preenchida (sem
+// isso, nunca bate no filtro De/Até — comparação com NULL não dá certo nem
+// errado em SQL). Arrasta tratativas/abonos futuros/ND dos vales apagados.
+// Sem volta.
+export async function apagarValesPeriodo(dateFrom: string, dateTo: string, unidade?: string, incluirSemData?: boolean): Promise<ApagarValesPeriodoResumo> {
+  return apiFetch<ApagarValesPeriodoResumo>('/api/vales', {
+    method: 'DELETE',
+    body: JSON.stringify({ dateFrom, dateTo, unidade: unidade || undefined, incluirSemData }),
   })
-  return [...distintas].sort((a, b) => a.localeCompare(b))
+}
+
+// Apaga só os mapas marcados no checkbox da tabela (mesma seleção usada pra
+// exportar pro Ginfo — ver ValesPage.tsx). Arrasta tratativas/abonos
+// futuros/ND dos vales apagados. Sem volta.
+export async function apagarValesSelecionados(mapas: string[]): Promise<ApagarValesPeriodoResumo> {
+  return apiFetch<ApagarValesPeriodoResumo>('/api/vales', {
+    method: 'DELETE',
+    body: JSON.stringify({ mapasSelecionados: mapas }),
+  })
 }
 
 export interface ImportSummary {
@@ -163,105 +181,17 @@ export interface ImportSummary {
   mapasAtualizados: number
 }
 
-// Importa/atualiza vales agrupando por MAPA (referência estável — o número
-// do vale pode mudar entre importações, ver types/index.ts). Para um mapa
-// que já existia: todas as colunas são substituídas pelo que veio na nova
-// planilha (Ação TP, Ação Ambev, Título, nº do vale, valor, tudo), mas o
-// status/tratativa (Pendente/Em Análise/Tratado) é sempre preservado — quem
-// decide isso é gente, a importação não mexe. Motorista/ajudante que tenham
-// sido corrigidos manualmente (ver corrigirPessoaVale) também são
-// preservados — só entra o valor novo da planilha nos campos que NÃO foram
-// corrigidos.
-//
-// "Abonado Ambev" (Ação TP=Reprovado + Ação Ambev=Aprovado) NÃO é gravado
-// aqui: é calculado por linha, na hora de exibir — ver lib/vale-abono.ts.
-// Isso porque cada item de um mapa pode ter um desfecho diferente (alguns
-// abonados, outros cobrados), então não faz sentido "travar" isso num campo
-// só do mapa inteiro.
 export async function importVales(
   linhas: ParsedVale[],
   arquivoNome: string,
   ignoradas: number,
   usuarioEmail: string | null,
+  unidade: string,
 ): Promise<ImportSummary> {
-  const porMapa = new Map<string, ParsedVale[]>()
-  for (const linha of linhas) {
-    const grupo = porMapa.get(linha.mapa) ?? []
-    grupo.push(linha)
-    porMapa.set(linha.mapa, grupo)
-  }
-
-  const importacaoRef = await addDoc(importacoesCol, {
-    arquivoNome,
-    totalLinhas: linhas.length,
-    ignoradas,
-    criadoEm: new Date().toISOString(),
-    usuarioEmail,
+  return apiFetch<ImportSummary>('/api/vales/import', {
+    method: 'POST',
+    body: JSON.stringify({ linhas, arquivoNome, ignoradas, usuarioEmail, unidade }),
   })
-  const importacaoId = importacaoRef.id
-
-  // Busca os mapas já existentes em lotes de até 30 (limite do operador
-  // "in" do Firestore) — evita 1 consulta por mapa numa importação grande.
-  const mapasAlvo = [...porMapa.keys()]
-  const existentesPorMapa = new Map<string, Vale[]>()
-  for (const grupoDeMapas of chunk(mapasAlvo, 30)) {
-    const snap = await getDocs(query(valesCol, where('mapa', 'in', grupoDeMapas)))
-    for (const d of snap.docs) {
-      const linha = docData<Vale>(d)
-      const grupo = existentesPorMapa.get(linha.mapa) ?? []
-      grupo.push(linha)
-      existentesPorMapa.set(linha.mapa, grupo)
-    }
-  }
-
-  const lote = new LoteEscrita(db)
-  let mapasNovos = 0
-  let mapasAtualizados = 0
-  const agora = new Date().toISOString()
-
-  for (const [mapa, novasLinhas] of porMapa) {
-    const existentes = existentesPorMapa.get(mapa) ?? []
-    const isNovo = existentes.length === 0
-    const anterior = existentes[0]
-    const status: ValeStatus = anterior?.status ?? 'pendente'
-
-    // Um campo só é preservado se ele foi corrigido manualmente — do
-    // contrário, o valor novo da planilha entra normalmente (é assim que
-    // a correção "gruda" na primeira vez que vier certo da Ambev também).
-    const motoristaCorrigido = anterior?.motoristaCorrigido ?? false
-    const ajudante1Corrigido = anterior?.ajudante1Corrigido ?? false
-    const ajudante2Corrigido = anterior?.ajudante2Corrigido ?? false
-
-    for (const l of existentes) {
-      await lote.delete(doc(valesCol, l.id!))
-    }
-
-    for (let itemIndex = 0; itemIndex < novasLinhas.length; itemIndex++) {
-      const l = novasLinhas[itemIndex]
-      await lote.set(doc(valesCol), {
-        ...l,
-        motorista:    motoristaCorrigido ? anterior!.motorista    : l.motorista,
-        codMotorista: motoristaCorrigido ? anterior!.codMotorista : l.codMotorista,
-        ajudante1:    ajudante1Corrigido ? anterior!.ajudante1    : l.ajudante1,
-        codAjudante1: ajudante1Corrigido ? anterior!.codAjudante1 : l.codAjudante1,
-        ajudante2:    ajudante2Corrigido ? anterior!.ajudante2    : l.ajudante2,
-        codAjudante2: ajudante2Corrigido ? anterior!.codAjudante2 : l.codAjudante2,
-        motoristaCorrigido,
-        ajudante1Corrigido,
-        ajudante2Corrigido,
-        status,
-        importacaoId,
-        itemIndex,
-        criadoEm: agora,
-      })
-    }
-
-    isNovo ? mapasNovos++ : mapasAtualizados++
-  }
-
-  await lote.commit()
-
-  return { importacaoId, totalLinhas: linhas.length, mapasNovos, mapasAtualizados }
 }
 
 // ── Colaboradores (cadastro/roster do Promax) ───────────────────────────────
@@ -272,107 +202,160 @@ export interface ImportColaboradoresSummary {
   atualizados: number
 }
 
-// Importa/atualiza o cadastro casando pela matrícula (MATR — chave estável,
-// e agora também o próprio ID do documento no Firestore). Uma matrícula que
-// já existia tem os 6 campos substituídos pelo que veio na planilha nova
-// (mesmo espírito do importVales); uma correção manual feita na tela (ex.:
-// acertar um nome digitado errado) vale até a próxima vez que essa
-// matrícula for reimportada.
-export async function importColaboradores(linhas: ParsedColaborador[]): Promise<ImportColaboradoresSummary> {
-  const snap = await getDocs(colaboradoresCol)
-  const matriculasExistentes = new Set(snap.docs.map(d => d.id))
-  const agora = new Date().toISOString()
-
-  const lote = new LoteEscrita(db)
-  let novos = 0
-  let atualizados = 0
-
-  for (const linha of linhas) {
-    const ref = doc(colaboradoresCol, linha.matricula)
-    if (matriculasExistentes.has(linha.matricula)) {
-      // merge:true (sem criadoEm) preserva a data de criação original.
-      await lote.set(ref, { ...linha, atualizadoEm: agora }, { merge: true })
-      atualizados++
-    } else {
-      await lote.set(ref, { ...linha, criadoEm: agora, atualizadoEm: agora })
-      novos++
-    }
-  }
-
-  await lote.commit()
-  return { totalLinhas: linhas.length, novos, atualizados }
-}
-
-export async function fetchColaboradores(): Promise<Colaborador[]> {
-  const snap = await getDocs(query(colaboradoresCol, orderBy('nome')))
-  return snap.docs.map(d => docData<Colaborador>(d))
-}
-
-// Edição manual (ex.: corrigir um nome que veio errado). `matricula` não é
-// editável por aqui — é a chave (e o ID do documento) usada pra casar as
-// reimportações.
-export async function updateColaborador(id: string, patch: Partial<Omit<Colaborador, 'id' | 'matricula'>>): Promise<void> {
-  await updateDoc(doc(colaboradoresCol, id), { ...patch, atualizadoEm: new Date().toISOString() })
-}
-
-export async function deleteColaborador(id: string): Promise<void> {
-  await deleteDoc(doc(colaboradoresCol, id))
-}
-
-// ── Prazos por unidade (tela dentro de Importação) ──────────────────────────
-// Cadastro manual — o prazo pra tratar no Promax não vem de nenhuma
-// planilha, cada unidade (UNB da Ambev — ver Vale.unidade) define o seu.
-
-export async function fetchPrazos(): Promise<Prazo[]> {
-  const snap = await getDocs(query(prazosCol, orderBy('unidade')))
-  return snap.docs.map(d => docData<Prazo>(d))
-}
-
-// Cria ou atualiza o prazo de uma unidade (unidade é a chave, e agora
-// também o ID do documento — não faz sentido ter dois prazos pra mesma
-// unidade).
-export async function upsertPrazo(unidade: string, prazoDias: number): Promise<void> {
-  const agora = new Date().toISOString()
-  const ref = doc(prazosCol, unidade)
-  const existente = await getDoc(ref)
-  await setDoc(ref, {
-    unidade,
-    prazoDias,
-    atualizadoEm: agora,
-    criadoEm: existente.exists() ? existente.data().criadoEm : agora,
+export async function importColaboradores(linhas: ParsedColaborador[], unidade: string): Promise<ImportColaboradoresSummary> {
+  return apiFetch<ImportColaboradoresSummary>('/api/colaboradores/import', {
+    method: 'POST',
+    body: JSON.stringify({ linhas, unidade }),
   })
 }
 
+export async function fetchColaboradores(): Promise<Colaborador[]> {
+  return apiFetch<Colaborador[]>('/api/colaboradores')
+}
+
+export async function updateColaborador(id: string, patch: Partial<Omit<Colaborador, 'id' | 'matricula'>>): Promise<void> {
+  await apiFetch(`/api/colaboradores/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(patch) })
+}
+
+export async function deleteColaborador(id: string): Promise<void> {
+  await apiFetch(`/api/colaboradores/${encodeURIComponent(id)}`, { method: 'DELETE' })
+}
+
+// ── Prazos por unidade (tela dentro de Importação) ──────────────────────────
+
+export async function fetchPrazos(): Promise<Prazo[]> {
+  return apiFetch<Prazo[]>('/api/prazos')
+}
+
+export async function upsertPrazo(unidade: string, prazoDias: number): Promise<void> {
+  await apiFetch(`/api/prazos/${encodeURIComponent(unidade)}`, { method: 'PUT', body: JSON.stringify({ prazoDias }) })
+}
+
 export async function deletePrazo(id: string): Promise<void> {
-  await deleteDoc(doc(prazosCol, id))
+  await apiFetch(`/api/prazos/${encodeURIComponent(id)}`, { method: 'DELETE' })
+}
+
+// ── Freteiros (cadastro manual, pela placa — tela Cadastro) ────────────────
+
+export async function fetchFreteiros(): Promise<Freteiro[]> {
+  return apiFetch<Freteiro[]>('/api/freteiros')
+}
+
+export async function addFreteiro(placa: string, unidade: string): Promise<void> {
+  await apiFetch('/api/freteiros', { method: 'POST', body: JSON.stringify({ placa, unidade }) })
+}
+
+export async function removeFreteiro(placa: string): Promise<void> {
+  await apiFetch(`/api/freteiros/${encodeURIComponent(placa)}`, { method: 'DELETE' })
 }
 
 // ── Usuários (login — perfil de role/unidade) ───────────────────────────────
-// A CRIAÇÃO da conta em si (Firebase Auth) fica em lib/criarUsuario.ts, que
-// usa uma instância secundária do Firebase pra não derrubar a sessão de
-// quem está logado — aqui é só o documento de perfil (usuarios/{uid}).
+// Criação/senha ficam em lib/criarUsuario.ts e na tela de Usuários (reset) —
+// aqui só o CRUD de listagem/edição/remoção.
 
 export async function fetchUsuarios(): Promise<Usuario[]> {
-  const snap = await getDocs(query(usuariosCol, orderBy('nome')))
-  return snap.docs.map(d => docData<Usuario>(d))
+  return apiFetch<Usuario[]>('/api/usuarios')
 }
 
-export async function fetchUsuarioPorId(uid: string): Promise<Usuario | null> {
-  const snap = await getDoc(doc(usuariosCol, uid))
-  return snap.exists() ? docData<Usuario>(snap) : null
+export async function updateUsuario(uid: string, patch: Partial<Pick<Usuario, 'nome' | 'role' | 'unidades'>>): Promise<void> {
+  await apiFetch(`/api/usuarios/${encodeURIComponent(uid)}`, { method: 'PATCH', body: JSON.stringify(patch) })
 }
 
-export async function salvarPerfilUsuario(uid: string, dados: Omit<Usuario, 'id'>): Promise<void> {
-  await setDoc(doc(usuariosCol, uid), dados)
-}
-
-export async function updateUsuario(uid: string, patch: Partial<Pick<Usuario, 'nome' | 'role' | 'unidade'>>): Promise<void> {
-  await updateDoc(doc(usuariosCol, uid), patch)
-}
-
-// Remove só o acesso ao app (apaga o perfil) — não apaga a conta de login
-// no Firebase Auth em si (isso precisa do painel do Firebase; ver tela de
-// Usuários pra detalhe dessa limitação).
+// Remove login e perfil por completo (diferente do Firebase antigo, que só
+// apagava o perfil e deixava a conta de login órfã — ver UsuariosPage.tsx).
 export async function deleteUsuarioPerfil(uid: string): Promise<void> {
-  await deleteDoc(doc(usuariosCol, uid))
+  await apiFetch(`/api/usuarios/${encodeURIComponent(uid)}`, { method: 'DELETE' })
+}
+
+// Reset de senha (admin-only, sem "esqueci minha senha" self-service — ver
+// plano) — usado pela tela de Usuários.
+export async function resetarSenhaUsuario(uid: string, novaSenha: string): Promise<void> {
+  await apiFetch(`/api/usuarios/${encodeURIComponent(uid)}/senha`, { method: 'POST', body: JSON.stringify({ senha: novaSenha }) })
+}
+
+// ── Abono futuro (vale faturado indevidamente — ver subpágina Abono Futuro
+// e types/index.ts) ──────────────────────────────────────────────────────
+
+export async function fetchAbonosFuturos(status: 'aberto' | 'todos' = 'aberto'): Promise<AbonoFuturoResumo[]> {
+  return apiFetch<AbonoFuturoResumo[]>(`/api/abonos-futuros?status=${status}`)
+}
+
+export interface AbonoFuturoDetalhe {
+  abono: AbonoFuturoResumo
+  recuperacoes: AbonoFuturoRecuperacao[]
+}
+
+export async function fetchAbonoFuturoDetalhe(mapa: string): Promise<AbonoFuturoDetalhe | null> {
+  return apiFetch<AbonoFuturoDetalhe | null>(`/api/abonos-futuros/mapa/${encodeURIComponent(mapa)}`)
+}
+
+// Idempotente no backend: se já existe um aberto pro mapa, devolve esse em
+// vez de duplicar — disparado ao escolher "Abono Futuro" na tratativa.
+export async function criarAbonoFuturo(
+  mapa: string,
+  valorIndevido: number,
+  observacao: string | null,
+  usuarioEmail: string | null,
+): Promise<AbonoFuturoResumo> {
+  return apiFetch<AbonoFuturoResumo>('/api/abonos-futuros', {
+    method: 'POST',
+    body: JSON.stringify({ mapa, valorIndevido, observacao, usuarioEmail }),
+  })
+}
+
+export async function registrarRecuperacaoAbonoFuturo(
+  mapa: string,
+  valor: number,
+  data: string,
+  descricao: string | null,
+  usuarioEmail: string | null,
+): Promise<void> {
+  await apiFetch(`/api/abonos-futuros/mapa/${encodeURIComponent(mapa)}/recuperacoes`, {
+    method: 'POST',
+    body: JSON.stringify({ valor, data, descricao, usuarioEmail }),
+  })
+}
+
+export async function removerRecuperacaoAbonoFuturo(mapa: string, recuperacaoId: string): Promise<void> {
+  await apiFetch(`/api/abonos-futuros/mapa/${encodeURIComponent(mapa)}/recuperacoes/${encodeURIComponent(recuperacaoId)}`, { method: 'DELETE' })
+}
+
+export async function encerrarAbonoFuturo(mapa: string): Promise<void> {
+  await apiFetch(`/api/abonos-futuros/mapa/${encodeURIComponent(mapa)}/encerrar`, { method: 'PUT' })
+}
+
+export async function reabrirAbonoFuturo(mapa: string): Promise<void> {
+  await apiFetch(`/api/abonos-futuros/mapa/${encodeURIComponent(mapa)}/reabrir`, { method: 'PUT' })
+}
+
+// Apaga o registro de abono futuro por completo (não o vale) — pra corrigir
+// quando o mapa foi classificado como "Abono Futuro" por engano na
+// tratativa. Sem volta.
+export async function removerAbonoFuturo(mapa: string): Promise<void> {
+  await apiFetch(`/api/abonos-futuros/mapa/${encodeURIComponent(mapa)}`, { method: 'DELETE' })
+}
+
+// ── Nota de Débito (fechamento por título/boleto — ver subpágina Nota de
+// Débito e types/index.ts) ──────────────────────────────────────────────
+
+export async function fetchNotasDebito(): Promise<NotaDebitoResumo[]> {
+  return apiFetch<NotaDebitoResumo[]>('/api/notas-debito')
+}
+
+export async function fetchNotaDebitoDetalhe(titulo: string): Promise<NotaDebitoDetalhe | null> {
+  return apiFetch<NotaDebitoDetalhe | null>(`/api/notas-debito/${encodeURIComponent(titulo)}`)
+}
+
+export async function fecharNotaDebito(titulo: string, usuarioEmail: string | null): Promise<void> {
+  await apiFetch(`/api/notas-debito/${encodeURIComponent(titulo)}/fechar`, {
+    method: 'PUT',
+    body: JSON.stringify({ usuarioEmail }),
+  })
+}
+
+export async function reabrirNotaDebito(titulo: string, usuarioEmail: string | null): Promise<void> {
+  await apiFetch(`/api/notas-debito/${encodeURIComponent(titulo)}/reabrir`, {
+    method: 'PUT',
+    body: JSON.stringify({ usuarioEmail }),
+  })
 }

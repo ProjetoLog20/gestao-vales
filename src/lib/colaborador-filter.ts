@@ -15,10 +15,14 @@ export function ehMotorista(funcao: string): boolean {
   return f.includes('MOTORISTA') || f.includes('MANOBRISTA')
 }
 
-// Motorista/manobrista + "ajudante de distribuição".
+// Motorista/manobrista + qualquer função com "ajudante" no nome (não só
+// "ajudante de distribuição" — o Promax grava isso de jeitos diferentes
+// dependendo da unidade, ex. só "Ajudante", "Ajudante de Carga" etc., e
+// restringir demais deixava a lista de ajudante vazia mesmo com o cadastro
+// importado).
 export function ehAjudante(funcao: string): boolean {
   const f = norm(funcao)
-  return f.includes('MOTORISTA') || f.includes('MANOBRISTA') || f.includes('AJUDANTE DE DISTRIBUI')
+  return f.includes('MOTORISTA') || f.includes('MANOBRISTA') || f.includes('AJUDANTE')
 }
 
 export function colaboradoresMotoristas(todos: Colaborador[]): Colaborador[] {

@@ -1,6 +1,18 @@
 import { diffDiasISO, hojeISO } from './utils'
+import type { ValeStatus } from '@/types'
 
 export type PrazoTom = 'gray' | 'yellow' | 'red'
+
+// Só é uma corrida contra o tempo de verdade enquanto o caso ainda está
+// realmente aberto: status ainda pendente/em_analise E Ação TP ainda "Sem
+// ação" (ver PrazoBadge.tsx). Extraído pra reusar no Dashboard (alerta
+// agregado de vencimento) sem duplicar a regra.
+export function prazoAberto(status: ValeStatus, acaoTransportadora: string): boolean {
+  const statusAberto = status === 'pendente' || status === 'em_analise'
+  // String vazia (sem valor ainda) conta como "sem ação", igual "Sem ação".
+  const tpJaAgiu = !!acaoTransportadora && acaoTransportadora !== 'Sem ação'
+  return statusAberto && !tpJaAgiu
+}
 
 export interface PrazoInfo {
   label: string

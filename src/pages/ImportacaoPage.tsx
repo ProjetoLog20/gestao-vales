@@ -5,7 +5,8 @@ import { parseValesFile, type ParsedVale } from '@/lib/xlsx-parser'
 import { useAuth } from '@/context/AuthContext'
 import { FileDropzone } from '@/components/importacao/FileDropzone'
 import { ImportPreviewTable } from '@/components/importacao/ImportPreviewTable'
-import { PrazosCadastro } from '@/components/importacao/PrazosCadastro'
+import { UnidadeField } from '@/components/importacao/UnidadeField'
+import { ApagarValesPeriodo } from '@/components/importacao/ApagarValesPeriodo'
 import { Button } from '@/components/ui/button'
 import { Toaster } from '@/components/ui/toaster'
 import { useToast } from '@/components/ui/use-toast'
@@ -15,16 +16,17 @@ type Stage = 'idle' | 'preview' | 'importing' | 'done'
 interface Summary { arquivo: string; totalLinhas: number; mapasNovos: number; mapasAtualizados: number; ignoradas: number }
 
 export function ImportacaoPage() {
-  const { user } = useAuth()
+  const { user, role } = useAuth()
   const { toast } = useToast()
   const [stage, setStage] = useState<Stage>('idle')
   const [file, setFile] = useState<File | null>(null)
+  const [unidade, setUnidade] = useState('')
   const [rows, setRows] = useState<ParsedVale[]>([])
   const [skipped, setSkipped] = useState(0)
   const [summary, setSummary] = useState<Summary | null>(null)
 
   async function handleAnalyze() {
-    if (!file) return
+    if (!file || !unidade) return
     try {
       const result = await parseValesFile(file)
       if (result.rows.length === 0) {
@@ -40,10 +42,10 @@ export function ImportacaoPage() {
   }
 
   async function handleImport() {
-    if (!file || rows.length === 0) return
+    if (!file || rows.length === 0 || !unidade) return
     setStage('importing')
     try {
-      const result = await importVales(rows, file.name, skipped, user?.email ?? null)
+      const result = await importVales(rows, file.name, skipped, user?.email ?? null, unidade)
       setSummary({
         arquivo: file.name,
         totalLinhas: result.totalLinhas,
@@ -177,8 +179,10 @@ export function ImportacaoPage() {
           <div className="p-6 space-y-4">
             <div className="flex items-start gap-2 text-xs text-gray-500 dark:text-gray-400 bg-gray-50/50 dark:bg-gray-700/30 rounded-lg p-3 border border-gray-200/30 dark:border-gray-700/30">
               <Info className="h-3.5 w-3.5 mt-0.5 shrink-0 text-blue-500" />
-              Aceita .xlsx ou .csv no formato do modelo (colunas: Vale, UNB, Data, Emissão Vale, Mapa, Veículo, Motorista, Ajudante ×2, Valor, Item Tipo, Qtde Saída/Retorno, Item, Ação Transportadora, Ação 1º Nível, Título). As colunas são lidas pelo nome do cabeçalho, então a ordem/posição pode variar.
+              Aceita .xlsx ou .csv no formato do modelo (colunas: Vale, UNB, Data, Emissão Vale, Mapa, Veículo, Motorista, Ajudante ×2, Valor, Item Tipo, Qtde Saída/Retorno, Item, Ação Transportadora, Ação 1º Nível, Justificativa ×2 (TP e Ambev), Título). As colunas são lidas pelo nome do cabeçalho, então a ordem/posição pode variar.
             </div>
+
+            <UnidadeField value={unidade} onChange={setUnidade} />
 
             <div className="space-y-2">
               <h2 className="text-sm font-medium text-gray-700 dark:text-gray-300">
@@ -193,7 +197,7 @@ export function ImportacaoPage() {
 
             <Button
               onClick={handleAnalyze}
-              disabled={!file}
+              disabled={!file || !unidade}
               className="w-full bg-gradient-to-r from-blue-600 to-purple-600 hover:from-blue-700 hover:to-purple-700 text-white shadow-lg shadow-blue-500/30 transition-all duration-300"
             >
               Analisar arquivo
@@ -201,7 +205,7 @@ export function ImportacaoPage() {
           </div>
         </div>
 
-        <PrazosCadastro />
+        {role === 'admin' && <ApagarValesPeriodo />}
 
         <Toaster />
       </div>

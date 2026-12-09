@@ -9,6 +9,7 @@ import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
 import { updateColaborador, deleteColaborador } from '@/lib/db'
 import { useToast } from '@/components/ui/use-toast'
+import { useAuth } from '@/context/AuthContext'
 import { useMirroredScroll } from '@/hooks/useMirroredScroll'
 import { cn } from '@/lib/utils'
 import { PAGE_SIZE } from '@/lib/constants'
@@ -25,14 +26,20 @@ interface ColaboradoresTableProps {
 
 type EditState = Pick<Colaborador, 'status' | 'promax' | 'nome' | 'filial' | 'funcao'>
 
-const COLS = 6
-
 // Mesmo padding compacto usado em ValesTable.tsx.
 const HEAD_CLS = 'text-center h-7 py-1'
 const CELL_CLS = 'py-1'
 
 export function ColaboradoresTable({ data, total, page, loading, onPageChange, onUpdated }: ColaboradoresTableProps) {
   const { toast } = useToast()
+  const { role, unidades } = useAuth()
+  const isAdmin = role === 'admin'
+  // Coluna Unidade aparece quando dá pra ver mais de uma misturada aqui (ver
+  // GET /api/colaboradores no backend): admin sempre, "unidade" só com 2+
+  // liberadas. Ações (editar/remover) continua admin-only — permissão
+  // diferente de visibilidade.
+  const mostrarColunaUnidade = isAdmin || unidades.length > 1
+  const COLS = 6 + (mostrarColunaUnidade ? 1 : 0) + (isAdmin ? 1 : 0)
   const totalPages = Math.ceil(total / PAGE_SIZE)
   const { tableElRef, bodyScrollRef, topScrollRef, scrollWidth, handleTopScroll, handleBodyScroll } = useMirroredScroll()
   const [editingId, setEditingId] = useState<string | null>(null)
@@ -84,19 +91,20 @@ export function ColaboradoresTable({ data, total, page, loading, onPageChange, o
           <TableHeader>
             <TableRow>
               <TableHead className={HEAD_CLS}>Matrícula</TableHead>
+              {mostrarColunaUnidade && <TableHead className={HEAD_CLS}>Unidade</TableHead>}
               <TableHead className={HEAD_CLS}>Status</TableHead>
               <TableHead className={HEAD_CLS}>Promax</TableHead>
               <TableHead className={HEAD_CLS}>Colaborador</TableHead>
               <TableHead className={HEAD_CLS}>Filial</TableHead>
               <TableHead className={HEAD_CLS}>Função</TableHead>
-              <TableHead className={cn(HEAD_CLS, 'w-20')}>Ações</TableHead>
+              {isAdmin && <TableHead className={cn(HEAD_CLS, 'w-20')}>Ações</TableHead>}
             </TableRow>
           </TableHeader>
           <TableBody>
             {loading
               ? Array.from({ length: 10 }).map((_, i) => (
                 <TableRow key={i}>
-                  {Array.from({ length: COLS + 1 }).map((_, j) => (
+                  {Array.from({ length: COLS }).map((_, j) => (
                     <TableCell key={j} className={CELL_CLS}><Skeleton className="h-4 w-full" /></TableCell>
                   ))}
                 </TableRow>
@@ -104,7 +112,7 @@ export function ColaboradoresTable({ data, total, page, loading, onPageChange, o
               : data.length === 0
                 ? (
                   <TableRow>
-                    <TableCell colSpan={COLS + 1} className="text-center text-muted-foreground py-8">
+                    <TableCell colSpan={COLS} className="text-center text-muted-foreground py-8">
                       Nenhum colaborador encontrado
                     </TableCell>
                   </TableRow>
@@ -114,6 +122,7 @@ export function ColaboradoresTable({ data, total, page, loading, onPageChange, o
                   return (
                     <TableRow key={c.id}>
                       <TableCell className={cn(CELL_CLS, 'font-mono text-xs')}>{c.matricula}</TableCell>
+                      {mostrarColunaUnidade && <TableCell className={cn(CELL_CLS, 'text-xs')}>{c.unidade || '—'}</TableCell>}
                       {isEditing && edit
                         ? (
                           <>
@@ -122,16 +131,18 @@ export function ColaboradoresTable({ data, total, page, loading, onPageChange, o
                             <TableCell className={CELL_CLS}><Input className="h-7" value={edit.nome} onChange={e => setEdit(p => p && { ...p, nome: e.target.value })} /></TableCell>
                             <TableCell className={CELL_CLS}><Input className="h-7" value={edit.filial} onChange={e => setEdit(p => p && { ...p, filial: e.target.value })} /></TableCell>
                             <TableCell className={CELL_CLS}><Input className="h-7" value={edit.funcao} onChange={e => setEdit(p => p && { ...p, funcao: e.target.value })} /></TableCell>
-                            <TableCell className={CELL_CLS}>
-                              <div className="flex items-center justify-center gap-1">
-                                <Button size="icon" variant="ghost" className="h-7 w-7" disabled={salvando} onClick={() => saveEdit(c.id!)} title="Salvar">
-                                  <Check className="h-4 w-4 text-green-600" />
-                                </Button>
-                                <Button size="icon" variant="ghost" className="h-7 w-7" disabled={salvando} onClick={cancelEdit} title="Cancelar">
-                                  <X className="h-4 w-4" />
-                                </Button>
-                              </div>
-                            </TableCell>
+                            {isAdmin && (
+                              <TableCell className={CELL_CLS}>
+                                <div className="flex items-center justify-center gap-1">
+                                  <Button size="icon" variant="ghost" className="h-7 w-7" disabled={salvando} onClick={() => saveEdit(c.id!)} title="Salvar">
+                                    <Check className="h-4 w-4 text-green-600" />
+                                  </Button>
+                                  <Button size="icon" variant="ghost" className="h-7 w-7" disabled={salvando} onClick={cancelEdit} title="Cancelar">
+                                    <X className="h-4 w-4" />
+                                  </Button>
+                                </div>
+                              </TableCell>
+                            )}
                           </>
                         )
                         : (
@@ -141,16 +152,18 @@ export function ColaboradoresTable({ data, total, page, loading, onPageChange, o
                             <TableCell className={cn(CELL_CLS, 'text-sm')}>{c.nome}</TableCell>
                             <TableCell className={cn(CELL_CLS, 'text-xs')}>{c.filial || '—'}</TableCell>
                             <TableCell className={cn(CELL_CLS, 'text-xs')}>{c.funcao || '—'}</TableCell>
-                            <TableCell className={CELL_CLS}>
-                              <div className="flex items-center justify-center gap-1">
-                                <Button size="icon" variant="ghost" className="h-7 w-7" onClick={() => startEdit(c)} title="Editar">
-                                  <Pencil className="h-3.5 w-3.5" />
-                                </Button>
-                                <Button size="icon" variant="ghost" className="h-7 w-7" onClick={() => handleDelete(c)} title="Remover">
-                                  <Trash2 className="h-3.5 w-3.5 text-destructive" />
-                                </Button>
-                              </div>
-                            </TableCell>
+                            {isAdmin && (
+                              <TableCell className={CELL_CLS}>
+                                <div className="flex items-center justify-center gap-1">
+                                  <Button size="icon" variant="ghost" className="h-7 w-7" onClick={() => startEdit(c)} title="Editar">
+                                    <Pencil className="h-3.5 w-3.5" />
+                                  </Button>
+                                  <Button size="icon" variant="ghost" className="h-7 w-7" onClick={() => handleDelete(c)} title="Remover">
+                                    <Trash2 className="h-3.5 w-3.5 text-destructive" />
+                                  </Button>
+                                </div>
+                              </TableCell>
+                            )}
                           </>
                         )}
                     </TableRow>

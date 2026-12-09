@@ -1,5 +1,5 @@
 import { cn, formatDate } from '@/lib/utils'
-import { prazoInfo } from '@/lib/prazo'
+import { prazoInfo, prazoAberto } from '@/lib/prazo'
 import type { ValeStatus } from '@/types'
 
 interface PrazoBadgeProps {
@@ -28,10 +28,8 @@ export function PrazoBadge({ dataLimite, status, acaoTransportadora, className }
     )
   }
 
-  const statusAberto = status === 'pendente' || status === 'em_analise'
-  // String vazia (sem valor ainda) conta como "sem ação", igual "Sem ação".
+  const aberto = prazoAberto(status, acaoTransportadora)
   const tpJaAgiu = !!acaoTransportadora && acaoTransportadora !== 'Sem ação'
-  const aberto = statusAberto && !tpJaAgiu
   const tom = aberto ? info.tom : 'gray'
 
   return (

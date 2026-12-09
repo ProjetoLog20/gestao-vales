@@ -5,7 +5,7 @@ import type { AuthUser, Role } from '@/types'
 interface AuthContextValue {
   user: AuthUser | null
   role: Role | null
-  unidade: string | null
+  unidades: string[]
   loading: boolean
   signIn: (email: string, password: string) => Promise<{ error: Error | null }>
   signOut: () => Promise<void>
@@ -39,7 +39,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }
 
   return (
-    <AuthContext.Provider value={{ user, role: user?.role ?? null, unidade: user?.unidade ?? null, loading, signIn, signOut }}>
+    <AuthContext.Provider value={{ user, role: user?.role ?? null, unidades: user?.unidades ?? [], loading, signIn, signOut }}>
       {children}
     </AuthContext.Provider>
   )

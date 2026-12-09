@@ -3,8 +3,11 @@ import { Search, X } from 'lucide-react'
 import { Input } from '@/components/ui/input'
 import { Button } from '@/components/ui/button'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
-import { VALE_STATUS_OPTIONS } from '@/lib/constants'
-import type { ValesFilter, ValeStatus } from '@/types'
+import { StatusMultiSelect } from '@/components/vales/StatusMultiSelect'
+import { AssinaturaMultiSelect } from '@/components/vales/AssinaturaMultiSelect'
+import { useAuth } from '@/context/AuthContext'
+import { fetchUnidades } from '@/lib/db'
+import type { ValesFilter } from '@/types'
 
 interface ValesFiltersProps {
   value: ValesFilter
@@ -12,7 +15,17 @@ interface ValesFiltersProps {
 }
 
 export function ValesFilters({ value, onChange }: ValesFiltersProps) {
+  const { role, unidades: minhasUnidades } = useAuth()
   const [local, setLocal] = useState<ValesFilter>(value)
+  const [unidadesAdmin, setUnidadesAdmin] = useState<string[]>([])
+
+  // Filtro de Unidade só faz sentido quando dá pra ver mais de uma
+  // misturada: admin sempre; "unidade" só quando tem 2+ liberadas (ver
+  // AuthContext/UsuariosPage) — com só 1, o backend já escopa sozinho, não
+  // precisaria filtrar por ela mesma.
+  useEffect(() => { if (role === 'admin') fetchUnidades().then(setUnidadesAdmin) }, [role])
+  const mostrarFiltroUnidade = role === 'admin' || minhasUnidades.length > 1
+  const opcoesUnidade = role === 'admin' ? unidadesAdmin : minhasUnidades
 
   // O filtro de Título pode mudar por fora (botão na coluna da tabela, ver
   // ValesTable) — sem isso, o campo "Buscar" desse painel apagaria essa
@@ -67,22 +80,28 @@ export function ValesFilters({ value, onChange }: ValesFiltersProps) {
 
         <div className="flex flex-col gap-1">
           <label className="text-xs text-white/60 font-medium">Status</label>
-          <Select
-            value={local.status ?? '__todos__'}
-            onValueChange={v => setLocal(p => ({ ...p, status: v === '__todos__' ? undefined : v as ValeStatus }))}
-          >
-            <SelectTrigger className="h-9 w-36">
-              <SelectValue placeholder="Todos" />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="__todos__">Todos</SelectItem>
-              {/* "Parcial Ambev" não é filtrável ainda — é um agregado por
-                  mapa (ver lib/vale-abono.ts), não um ValeStatus de verdade. */}
-              {VALE_STATUS_OPTIONS.filter(o => o.value !== 'parcial_ambev').map(o => (
-                <SelectItem key={o.value} value={o.value}>{o.label}</SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+          <StatusMultiSelect
+            value={local.statuses ?? []}
+            onChange={v => setLocal(p => ({ ...p, statuses: v.length > 0 ? v : undefined }))}
+          />
+        </div>
+
+        <div className="flex flex-col gap-1">
+          <label className="text-xs text-white/60 font-medium">Assinatura</label>
+          <AssinaturaMultiSelect
+            value={local.assinaturas ?? []}
+            onChange={v => setLocal(p => ({ ...p, assinaturas: v.length > 0 ? v : undefined }))}
+          />
+        </div>
+
+        <div className="flex flex-col gap-1">
+          <label className="text-xs text-white/60 font-medium">Ajudante</label>
+          <Input
+            placeholder="Nome do ajudante..."
+            value={local.ajudante ?? ''}
+            onChange={e => setLocal(p => ({ ...p, ajudante: e.target.value }))}
+            className="h-9 w-48"
+          />
         </div>
 
         <div className="flex flex-col gap-1">
@@ -94,6 +113,22 @@ export function ValesFilters({ value, onChange }: ValesFiltersProps) {
             className="h-9 w-48"
           />
         </div>
+
+        {mostrarFiltroUnidade && (
+          <div className="flex flex-col gap-1">
+            <label className="text-xs text-white/60 font-medium">Unidade</label>
+            <Select
+              value={local.unidade ?? '__todas__'}
+              onValueChange={v => setLocal(p => ({ ...p, unidade: v === '__todas__' ? undefined : v }))}
+            >
+              <SelectTrigger className="h-9 w-48"><SelectValue placeholder="Todas" /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="__todas__">Todas</SelectItem>
+                {opcoesUnidade.map(u => <SelectItem key={u} value={u}>{u}</SelectItem>)}
+              </SelectContent>
+            </Select>
+          </div>
+        )}
 
         <div className="flex flex-col gap-1">
           <label className="text-xs text-white/60 font-medium">De</label>

@@ -2,3 +2,27 @@ node_modules
 dist
 .env.local
 *.local
+
+# Firebase emulators (dev local)
+firebase-debug.log
+firestore-debug.log
+ui-debug.log
+.firebase/
+
+# Backend próprio (ver server/)
+server/node_modules
+server/dist
+server/data
+
+# Dados e segredos: nunca versionar (banco de produção, backups, logs, .env)
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
+backups/
+data/
+*.log
+.env
+server/.env
+
+# Estado local do Claude Code
+.claude/

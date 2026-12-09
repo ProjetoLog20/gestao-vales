@@ -14,7 +14,7 @@ interface HeaderProps {
 }
 
 export function Header({ title, sidebarOpen, onToggleSidebar }: HeaderProps) {
-  const { user, role, unidade, signOut } = useAuth()
+  const { user, role, unidades, signOut } = useAuth()
   const { dark, toggle } = useTheme()
 
   const displayName = user?.email?.split('@')[0] || user?.email || 'Usuário'
@@ -83,7 +83,7 @@ export function Header({ title, sidebarOpen, onToggleSidebar }: HeaderProps) {
               </div>
               <div className="text-xs text-gray-500 dark:text-gray-400 flex items-center gap-1">
                 <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
-                {role === 'admin' ? 'Administrador' : unidade || 'Usuário'}
+                {role === 'admin' ? 'Administrador' : unidades.length > 0 ? unidades.join(', ') : 'Usuário'}
               </div>
             </DropdownMenuLabel>
             <DropdownMenuSeparator className="bg-gray-200/50 dark:bg-white/5" />

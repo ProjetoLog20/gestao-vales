@@ -5,35 +5,36 @@ import { Popover, PopoverTrigger, PopoverContent } from '@/components/ui/popover
 import { Input } from '@/components/ui/input'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
-import type { Role } from '@/types'
 
 interface TituloFilterButtonProps {
   value: string[]
   onChange: (v: string[]) => void
-  caller: { role: Role; unidade: string | null }
+  // "Unidade em foco" da tela (ver cicloUnidade em ValesPage.tsx) — null
+  // (admin, ou usuário com 2+ unidades, sem escolher nenhuma ainda) mostra
+  // a lista vazia com uma dica, em vez de misturar título de unidades
+  // diferentes sem pedir.
+  unidade: string | null
 }
 
 // Botãozinho de funil na coluna Título — lista os títulos que já existem na
 // base (tipo o autofiltro do Excel) pra marcar um ou mais e ver só os vales
 // que compõem aquele(s) boleto(s), em vez de precisar digitar o número de
 // cor.
-export function TituloFilterButton({ value, onChange, caller }: TituloFilterButtonProps) {
+export function TituloFilterButton({ value, onChange, unidade }: TituloFilterButtonProps) {
   const [open, setOpen] = useState(false)
   const [todos, setTodos] = useState<string[]>([])
   const [loading, setLoading] = useState(false)
   const [busca, setBusca] = useState('')
   const [selecionados, setSelecionados] = useState<Set<string>>(new Set(value))
 
-  // Busca a lista só 1x, quando o botão monta — não a cada abertura. Isso
-  // evita reler a coleção de vales inteira toda vez que alguém clica no
-  // funil (custa leitura no Firestore — ver README). Título novo de uma
-  // importação feita durante a sessão só aparece aqui depois de recarregar
-  // a página; troca aceitável por esse custo.
+  // Busca a lista de novo toda vez que a unidade em foco muda — não a cada
+  // abertura do popover. Título novo de uma importação feita durante a
+  // sessão só aparece aqui depois de recarregar a página; troca aceitável
+  // por esse custo.
   useEffect(() => {
     setLoading(true)
-    fetchTitulosDistintos(caller).then(setTodos).finally(() => setLoading(false))
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [caller.role, caller.unidade])
+    fetchTitulosDistintos(unidade).then(setTodos).finally(() => setLoading(false))
+  }, [unidade])
 
   // Só reseta seleção/busca (não recarrega a lista) toda vez que abre.
   useEffect(() => {
@@ -103,11 +104,13 @@ export function TituloFilterButton({ value, onChange, caller }: TituloFilterButt
           <div className="rounded-md border max-h-48 overflow-y-auto">
             {loading
               ? <p className="p-3 text-xs text-muted-foreground text-center">Carregando...</p>
-              : todos.length === 0
-                ? <p className="p-3 text-xs text-muted-foreground text-center">Nenhum título importado ainda</p>
-                : visiveis.length === 0
-                  ? <p className="p-3 text-xs text-muted-foreground text-center">Nada encontrado</p>
-                  : (
+              : !unidade
+                ? <p className="p-3 text-xs text-muted-foreground text-center">Selecione uma unidade no filtro acima primeiro</p>
+                : todos.length === 0
+                  ? <p className="p-3 text-xs text-muted-foreground text-center">Nenhum título importado ainda</p>
+                  : visiveis.length === 0
+                    ? <p className="p-3 text-xs text-muted-foreground text-center">Nada encontrado</p>
+                    : (
                     <div className="p-1">
                       <label className="flex items-center gap-2 rounded px-2 py-1.5 text-xs font-medium hover:bg-accent cursor-pointer">
                         <input type="checkbox" className="h-3.5 w-3.5 accent-blue-600" checked={todosVisiveisMarcados} onChange={toggleTodosVisiveis} />
