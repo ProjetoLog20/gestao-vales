@@ -1,0 +1,26 @@
+# Instalados e compilados dentro da imagem
+node_modules
+server/node_modules
+dist
+server/dist
+
+# Dados, segredos e arquivos locais: nunca entram na imagem
+server/data
+data
+backups
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
+*.log
+.env
+.env.*
+!.env.example
+server/.env
+*.xlsx
+
+# Ferramentas e controle de versão
+.git
+.claude
+.vscode
+Dockerfile
+.dockerignore
