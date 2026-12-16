@@ -18,7 +18,7 @@ export interface TratativaLoteResultado {
 // de rota de lote nova no backend. `statusNovo`/`assinatura` nulos = "não
 // alterar" esse campo.
 export async function aplicarTratativaEmLote(
-  mapas: string[],
+  casos: { mapa: string; unidade: string }[],
   statusNovo: ValeStatus | null,
   assinatura: Assinatura | null,
   observacao: string,
@@ -30,20 +30,20 @@ export async function aplicarTratativaEmLote(
   const mapasAtualizados: string[] = []
   const mapasAssinaturaIgnorada: string[] = []
 
-  for (const mapa of mapas) {
-    const linhas = await fetchMapaGroup(mapa)
+  for (const { mapa, unidade } of casos) {
+    const linhas = await fetchMapaGroup(mapa, unidade)
     if (linhas.length === 0) continue
     const principal = linhas[0]
 
     if (statusNovo) {
-      await registrarTratativa(mapa, statusNovo, observacao, usuarioEmail)
+      await registrarTratativa(mapa, unidade, statusNovo, observacao, usuarioEmail)
     }
 
     if (assinatura) {
       const abono = abonoAgregado(linhas)
       const forcadaNA = assinaturaEhForcadaNA({ abono, status: principal.status, placa: principal.placa, placasFreteiro })
       if (forcadaNA) mapasAssinaturaIgnorada.push(mapa)
-      else await registrarAssinatura(mapa, assinatura)
+      else await registrarAssinatura(mapa, unidade, assinatura)
     }
 
     mapasAtualizados.push(mapa)

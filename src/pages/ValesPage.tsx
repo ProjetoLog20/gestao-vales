@@ -5,6 +5,7 @@ import { useVales } from '@/hooks/useVales'
 import { useAuth } from '@/context/AuthContext'
 import { exportarValesParaGinfo } from '@/lib/ginfo-export'
 import { apagarValesSelecionados, fetchUltimoFaturamento } from '@/lib/db'
+import { chaveCaso, partesChaveCaso } from '@/lib/caso-key'
 import { ValesSubNav } from '@/components/vales/ValesSubNav'
 import { ValesFilters } from '@/components/vales/ValesFilters'
 import { ValesTable } from '@/components/vales/ValesTable'
@@ -41,7 +42,7 @@ function filtersFromParams(params: URLSearchParams): ValesFilter {
   return f
 }
 
-function filtersToParams(filters: ValesFilter, page: number, selected: string | null): URLSearchParams {
+function filtersToParams(filters: ValesFilter, page: number, selected: { mapa: string; unidade: string } | null): URLSearchParams {
   const params = new URLSearchParams()
   if (filters.vale)      params.set('vale', filters.vale)
   filters.statuses?.forEach(s => params.append('status', s))
@@ -57,7 +58,7 @@ function filtersToParams(filters: ValesFilter, page: number, selected: string | 
   filters.acaoTransportadora?.forEach(a => params.append('acaoTp', a))
   filters.acao1Nivel?.forEach(a => params.append('acaoAmbev', a))
   if (page > 0)          params.set('page', String(page))
-  if (selected)          params.set('selected', selected)
+  if (selected)          { params.set('selected', selected.mapa); params.set('selectedUnidade', selected.unidade) }
   return params
 }
 
@@ -81,8 +82,10 @@ export function ValesPage() {
     searchParams.getAll('acaoAmbev').join(','),
   ])
   const page = parseInt(searchParams.get('page') ?? '0', 10)
-  // Seleção é sempre por MAPA (chave estável — ver types/index.ts).
+  // Caso aberto na tratativa = (mapa, unidade) — "mapa" sozinho pode
+  // coincidir entre unidades diferentes (ver lib/caso-key.ts).
   const selectedMapa = searchParams.get('selected')
+  const selectedUnidade = searchParams.get('selectedUnidade')
 
   // Um usuário "unidade" só consulta os vales das unidades liberadas pra
   // ele — a query já vem restrita a isso no backend (ver
@@ -106,19 +109,23 @@ export function ValesPage() {
   const [apagando, setApagando] = useState(false)
   const [loteDialogAberto, setLoteDialogAberto] = useState(false)
 
-  function handleToggleSelect(mapa: string) {
+  function handleToggleSelect(mapa: string, unidade: string) {
+    const chave = chaveCaso(mapa, unidade)
     setSelected(prev => {
       const next = new Set(prev)
-      next.has(mapa) ? next.delete(mapa) : next.add(mapa)
+      next.has(chave) ? next.delete(chave) : next.add(chave)
       return next
     })
   }
 
   function handleToggleSelectAll() {
-    const todosVisiveisSelecionados = data.length > 0 && data.every(r => selected.has(r.mapa))
+    const todosVisiveisSelecionados = data.length > 0 && data.every(r => selected.has(chaveCaso(r.mapa, r.unidade)))
     setSelected(prev => {
       const next = new Set(prev)
-      data.forEach(r => (todosVisiveisSelecionados ? next.delete(r.mapa) : next.add(r.mapa)))
+      data.forEach(r => {
+        const chave = chaveCaso(r.mapa, r.unidade)
+        todosVisiveisSelecionados ? next.delete(chave) : next.add(chave)
+      })
       return next
     })
   }
@@ -126,7 +133,7 @@ export function ValesPage() {
   async function handleExportarGinfo() {
     setExportando(true)
     try {
-      const resultado = await exportarValesParaGinfo([...selected])
+      const resultado = await exportarValesParaGinfo([...selected].map(partesChaveCaso))
       setSelected(new Set())
       await refetch()
       const motivos: string[] = []
@@ -158,7 +165,7 @@ export function ValesPage() {
     if (!confirm(`Apagar PERMANENTEMENTE os ${selected.size} vale(s) selecionado(s)? Tratativa, abono futuro e ND ligados a eles também somem. Sem volta.`)) return
     setApagando(true)
     try {
-      const r = await apagarValesSelecionados([...selected])
+      const r = await apagarValesSelecionados([...selected].map(partesChaveCaso))
       setSelected(new Set())
       await refetch()
       toast({
@@ -192,11 +199,11 @@ export function ValesPage() {
   }
 
   function handlePageChange(p: number) {
-    setSearchParams(filtersToParams(filters, p, selectedMapa), { replace: true })
+    setSearchParams(filtersToParams(filters, p, selectedMapa && selectedUnidade ? { mapa: selectedMapa, unidade: selectedUnidade } : null), { replace: true })
   }
 
-  function handleSelectMapa(mapa: string) {
-    setSearchParams(filtersToParams(filters, page, mapa), { replace: true })
+  function handleSelectMapa(mapa: string, unidade: string) {
+    setSearchParams(filtersToParams(filters, page, { mapa, unidade }), { replace: true })
   }
 
   function handleCloseDetail() {
@@ -238,7 +245,7 @@ export function ValesPage() {
       }
       if (cancelado || dateFrom === filters.dateFrom) return
       autoDateFromRef.current = dateFrom
-      setSearchParams(filtersToParams({ ...filters, dateFrom }, page, selectedMapa), { replace: true })
+      setSearchParams(filtersToParams({ ...filters, dateFrom }, page, selectedMapa && selectedUnidade ? { mapa: selectedMapa, unidade: selectedUnidade } : null), { replace: true })
     })()
     return () => { cancelado = true }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -328,6 +335,7 @@ export function ValesPage() {
                 loading={loading}
                 onPageChange={handlePageChange}
                 selectedMapa={selectedMapa}
+                selectedUnidade={selectedUnidade}
                 onSelectMapa={handleSelectMapa}
                 tituloFilter={filters.titulos ?? []}
                 onTituloFilterChange={handleTituloFilterChange}
@@ -344,10 +352,10 @@ export function ValesPage() {
             </div>
           </div>
 
-          {selectedMapa && (
+          {selectedMapa && selectedUnidade && (
             <div className="w-full lg:w-1/2 lg:sticky lg:top-6 transition-all duration-300">
               <div className="bg-white/60 dark:bg-gray-800/60 backdrop-blur-xl rounded-2xl border border-gray-200/30 dark:border-gray-700/30 shadow-xl shadow-gray-200/20 dark:shadow-black/20 overflow-hidden lg:max-h-[calc(100vh-120px)] lg:overflow-y-auto p-4">
-                <TratativaPanel mapa={selectedMapa} onClose={handleCloseDetail} onUpdated={refetch} />
+                <TratativaPanel mapa={selectedMapa} unidade={selectedUnidade} onClose={handleCloseDetail} onUpdated={refetch} />
               </div>
             </div>
           )}
@@ -357,7 +365,7 @@ export function ValesPage() {
       <TratativaLoteDialog
         open={loteDialogAberto}
         onOpenChange={setLoteDialogAberto}
-        mapas={[...selected]}
+        casos={[...selected].map(partesChaveCaso)}
         onAplicado={() => { setSelected(new Set()); refetch() }}
       />
 

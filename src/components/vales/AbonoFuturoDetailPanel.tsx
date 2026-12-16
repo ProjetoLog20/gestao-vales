@@ -18,11 +18,12 @@ import type { AbonoFuturoResumo, AbonoFuturoRecuperacao } from '@/types'
 
 interface AbonoFuturoDetailPanelProps {
   mapa: string
+  unidade: string
   onClose: () => void
   onUpdated?: () => void
 }
 
-export function AbonoFuturoDetailPanel({ mapa, onClose, onUpdated }: AbonoFuturoDetailPanelProps) {
+export function AbonoFuturoDetailPanel({ mapa, unidade, onClose, onUpdated }: AbonoFuturoDetailPanelProps) {
   const { user } = useAuth()
   const { toast } = useToast()
 
@@ -37,13 +38,13 @@ export function AbonoFuturoDetailPanel({ mapa, onClose, onUpdated }: AbonoFuturo
 
   async function load() {
     setLoading(true)
-    const res = await fetchAbonoFuturoDetalhe(mapa)
+    const res = await fetchAbonoFuturoDetalhe(mapa, unidade)
     setAbono(res?.abono ?? null)
     setRecuperacoes(res?.recuperacoes ?? [])
     setLoading(false)
   }
 
-  useEffect(() => { load() }, [mapa])
+  useEffect(() => { load() }, [mapa, unidade])
 
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
@@ -62,7 +63,7 @@ export function AbonoFuturoDetailPanel({ mapa, onClose, onUpdated }: AbonoFuturo
     }
     setSalvando(true)
     try {
-      await registrarRecuperacaoAbonoFuturo(mapa, valorNum, data, descricao.trim() || null, user?.email ?? null)
+      await registrarRecuperacaoAbonoFuturo(mapa, unidade, valorNum, data, descricao.trim() || null, user?.email ?? null)
       setValor('')
       setDescricao('')
       await load()
@@ -74,20 +75,20 @@ export function AbonoFuturoDetailPanel({ mapa, onClose, onUpdated }: AbonoFuturo
   }
 
   async function handleRemoverRecuperacao(recId: string) {
-    await removerRecuperacaoAbonoFuturo(mapa, recId)
+    await removerRecuperacaoAbonoFuturo(mapa, unidade, recId)
     await load()
     onUpdated?.()
   }
 
   async function handleEncerrar() {
-    await encerrarAbonoFuturo(mapa)
+    await encerrarAbonoFuturo(mapa, unidade)
     await load()
     onUpdated?.()
     toast({ title: 'Abono futuro encerrado' })
   }
 
   async function handleReabrir() {
-    await reabrirAbonoFuturo(mapa)
+    await reabrirAbonoFuturo(mapa, unidade)
     await load()
     onUpdated?.()
     toast({ title: 'Abono futuro reaberto' })
@@ -95,7 +96,7 @@ export function AbonoFuturoDetailPanel({ mapa, onClose, onUpdated }: AbonoFuturo
 
   async function handleExcluir() {
     if (!window.confirm('Excluir este abono futuro? Isso NÃO apaga o vale, só remove o registro de controle (ex.: foi classificado como Abono Futuro por engano). Sem volta.')) return
-    await removerAbonoFuturo(mapa)
+    await removerAbonoFuturo(mapa, unidade)
     onUpdated?.()
     onClose()
     toast({ title: 'Abono futuro excluído' })

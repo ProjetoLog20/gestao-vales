@@ -16,8 +16,11 @@ import type { ParsedVale, ParsedColaborador } from './xlsx-parser'
 
 // ── Vales ────────────────────────────────────────────────────────────────
 
-export async function fetchMapaGroup(mapa: string): Promise<Vale[]> {
-  return apiFetch<Vale[]>(`/api/vales/mapa/${encodeURIComponent(mapa)}`)
+// `unidade` é obrigatória: "mapa" sozinho não é identificador único (número
+// vem do Ambev/Promax e pode se repetir em unidades diferentes, ex.: Camaçari
+// e Beltrão com o mesmo mapa) — ver comentário em server/src/routes/vales.ts.
+export async function fetchMapaGroup(mapa: string, unidade: string): Promise<Vale[]> {
+  return apiFetch<Vale[]>(`/api/vales/mapa/${encodeURIComponent(mapa)}?unidade=${encodeURIComponent(unidade)}`)
 }
 
 // Data do vale mais recente já faturado (com título) nessa unidade — ver
@@ -38,26 +41,27 @@ export async function fetchValesDesde(dateFrom?: string): Promise<Vale[]> {
   return apiFetch<Vale[]>(`/api/vales${params}`)
 }
 
-export async function fetchTratativas(mapa: string): Promise<Tratativa[]> {
-  return apiFetch<Tratativa[]>(`/api/tratativas/${encodeURIComponent(mapa)}`)
+export async function fetchTratativas(mapa: string, unidade: string): Promise<Tratativa[]> {
+  return apiFetch<Tratativa[]>(`/api/tratativas/${encodeURIComponent(mapa)}?unidade=${encodeURIComponent(unidade)}`)
 }
 
 export async function registrarTratativa(
   mapa: string,
+  unidade: string,
   statusNovo: ValeStatus,
   observacao: string,
   usuarioEmail: string | null,
 ): Promise<void> {
   await apiFetch('/api/tratativas', {
     method: 'POST',
-    body: JSON.stringify({ mapa, statusNovo, observacao, usuarioEmail }),
+    body: JSON.stringify({ mapa, unidade, statusNovo, observacao, usuarioEmail }),
   })
 }
 
-export async function registrarAssinatura(mapa: string, assinatura: Assinatura): Promise<void> {
+export async function registrarAssinatura(mapa: string, unidade: string, assinatura: Assinatura): Promise<void> {
   await apiFetch(`/api/vales/mapa/${encodeURIComponent(mapa)}/assinatura`, {
     method: 'PUT',
-    body: JSON.stringify({ assinatura }),
+    body: JSON.stringify({ assinatura, unidade }),
   })
 }
 
@@ -65,36 +69,37 @@ export type PessoaVeloCampo = 'motorista' | 'ajudante1' | 'ajudante2'
 
 export async function corrigirPessoaVale(
   mapa: string,
+  unidade: string,
   campo: PessoaVeloCampo,
   colaborador: Colaborador | null,
 ): Promise<void> {
   const corpo = colaborador ? { nome: colaborador.nome, promax: colaborador.promax } : null
   await apiFetch(`/api/vales/mapa/${encodeURIComponent(mapa)}/pessoa/${campo}`, {
     method: 'PUT',
-    body: JSON.stringify({ colaborador: corpo }),
+    body: JSON.stringify({ colaborador: corpo, unidade }),
   })
 }
 
-export async function restaurarPessoaVale(mapa: string, campo: PessoaVeloCampo): Promise<void> {
-  await apiFetch(`/api/vales/mapa/${encodeURIComponent(mapa)}/pessoa/${campo}`, { method: 'DELETE' })
+export async function restaurarPessoaVale(mapa: string, unidade: string, campo: PessoaVeloCampo): Promise<void> {
+  await apiFetch(`/api/vales/mapa/${encodeURIComponent(mapa)}/pessoa/${campo}?unidade=${encodeURIComponent(unidade)}`, { method: 'DELETE' })
 }
 
 // "Já lançado no Ginfo" — marcado automaticamente ao exportar (ver
 // lib/ginfo-export.ts), editável à mão na tratativa (TratativaPanel.tsx).
-export async function marcarGinfo(mapa: string, lancado: boolean): Promise<void> {
+export async function marcarGinfo(mapa: string, unidade: string, lancado: boolean): Promise<void> {
   await apiFetch(`/api/vales/mapa/${encodeURIComponent(mapa)}/ginfo`, {
     method: 'PUT',
-    body: JSON.stringify({ lancado }),
+    body: JSON.stringify({ lancado, unidade }),
   })
 }
 
 // Observação manual pro export do Ginfo (ver lib/ginfo-export.ts) —
 // `observacao` null/vazio volta a gerar o texto sozinho a partir da
 // quantidade de cada produto (comportamento padrão).
-export async function registrarObservacaoManual(mapa: string, observacao: string | null): Promise<void> {
+export async function registrarObservacaoManual(mapa: string, unidade: string, observacao: string | null): Promise<void> {
   await apiFetch(`/api/vales/mapa/${encodeURIComponent(mapa)}/observacao`, {
     method: 'PUT',
-    body: JSON.stringify({ observacao }),
+    body: JSON.stringify({ observacao, unidade }),
   })
 }
 
@@ -167,10 +172,10 @@ export async function apagarValesPeriodo(dateFrom: string, dateTo: string, unida
 // Apaga só os mapas marcados no checkbox da tabela (mesma seleção usada pra
 // exportar pro Ginfo — ver ValesPage.tsx). Arrasta tratativas/abonos
 // futuros/ND dos vales apagados. Sem volta.
-export async function apagarValesSelecionados(mapas: string[]): Promise<ApagarValesPeriodoResumo> {
+export async function apagarValesSelecionados(casos: { mapa: string; unidade: string }[]): Promise<ApagarValesPeriodoResumo> {
   return apiFetch<ApagarValesPeriodoResumo>('/api/vales', {
     method: 'DELETE',
-    body: JSON.stringify({ mapasSelecionados: mapas }),
+    body: JSON.stringify({ casosSelecionados: casos }),
   })
 }
 
@@ -285,26 +290,28 @@ export interface AbonoFuturoDetalhe {
   recuperacoes: AbonoFuturoRecuperacao[]
 }
 
-export async function fetchAbonoFuturoDetalhe(mapa: string): Promise<AbonoFuturoDetalhe | null> {
-  return apiFetch<AbonoFuturoDetalhe | null>(`/api/abonos-futuros/mapa/${encodeURIComponent(mapa)}`)
+export async function fetchAbonoFuturoDetalhe(mapa: string, unidade: string): Promise<AbonoFuturoDetalhe | null> {
+  return apiFetch<AbonoFuturoDetalhe | null>(`/api/abonos-futuros/mapa/${encodeURIComponent(mapa)}?unidade=${encodeURIComponent(unidade)}`)
 }
 
 // Idempotente no backend: se já existe um aberto pro mapa, devolve esse em
 // vez de duplicar — disparado ao escolher "Abono Futuro" na tratativa.
 export async function criarAbonoFuturo(
   mapa: string,
+  unidade: string,
   valorIndevido: number,
   observacao: string | null,
   usuarioEmail: string | null,
 ): Promise<AbonoFuturoResumo> {
   return apiFetch<AbonoFuturoResumo>('/api/abonos-futuros', {
     method: 'POST',
-    body: JSON.stringify({ mapa, valorIndevido, observacao, usuarioEmail }),
+    body: JSON.stringify({ mapa, unidade, valorIndevido, observacao, usuarioEmail }),
   })
 }
 
 export async function registrarRecuperacaoAbonoFuturo(
   mapa: string,
+  unidade: string,
   valor: number,
   data: string,
   descricao: string | null,
@@ -312,27 +319,27 @@ export async function registrarRecuperacaoAbonoFuturo(
 ): Promise<void> {
   await apiFetch(`/api/abonos-futuros/mapa/${encodeURIComponent(mapa)}/recuperacoes`, {
     method: 'POST',
-    body: JSON.stringify({ valor, data, descricao, usuarioEmail }),
+    body: JSON.stringify({ valor, data, descricao, usuarioEmail, unidade }),
   })
 }
 
-export async function removerRecuperacaoAbonoFuturo(mapa: string, recuperacaoId: string): Promise<void> {
-  await apiFetch(`/api/abonos-futuros/mapa/${encodeURIComponent(mapa)}/recuperacoes/${encodeURIComponent(recuperacaoId)}`, { method: 'DELETE' })
+export async function removerRecuperacaoAbonoFuturo(mapa: string, unidade: string, recuperacaoId: string): Promise<void> {
+  await apiFetch(`/api/abonos-futuros/mapa/${encodeURIComponent(mapa)}/recuperacoes/${encodeURIComponent(recuperacaoId)}?unidade=${encodeURIComponent(unidade)}`, { method: 'DELETE' })
 }
 
-export async function encerrarAbonoFuturo(mapa: string): Promise<void> {
-  await apiFetch(`/api/abonos-futuros/mapa/${encodeURIComponent(mapa)}/encerrar`, { method: 'PUT' })
+export async function encerrarAbonoFuturo(mapa: string, unidade: string): Promise<void> {
+  await apiFetch(`/api/abonos-futuros/mapa/${encodeURIComponent(mapa)}/encerrar`, { method: 'PUT', body: JSON.stringify({ unidade }) })
 }
 
-export async function reabrirAbonoFuturo(mapa: string): Promise<void> {
-  await apiFetch(`/api/abonos-futuros/mapa/${encodeURIComponent(mapa)}/reabrir`, { method: 'PUT' })
+export async function reabrirAbonoFuturo(mapa: string, unidade: string): Promise<void> {
+  await apiFetch(`/api/abonos-futuros/mapa/${encodeURIComponent(mapa)}/reabrir`, { method: 'PUT', body: JSON.stringify({ unidade }) })
 }
 
 // Apaga o registro de abono futuro por completo (não o vale) — pra corrigir
 // quando o mapa foi classificado como "Abono Futuro" por engano na
 // tratativa. Sem volta.
-export async function removerAbonoFuturo(mapa: string): Promise<void> {
-  await apiFetch(`/api/abonos-futuros/mapa/${encodeURIComponent(mapa)}`, { method: 'DELETE' })
+export async function removerAbonoFuturo(mapa: string, unidade: string): Promise<void> {
+  await apiFetch(`/api/abonos-futuros/mapa/${encodeURIComponent(mapa)}?unidade=${encodeURIComponent(unidade)}`, { method: 'DELETE' })
 }
 
 // ── Nota de Débito (fechamento por título/boleto — ver subpágina Nota de
