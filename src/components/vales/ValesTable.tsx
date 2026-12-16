@@ -17,6 +17,7 @@ import { PAGE_SIZE, ACAO_OPTIONS } from '@/lib/constants'
 import { useMirroredScroll } from '@/hooks/useMirroredScroll'
 import { fetchFreteiros } from '@/lib/db'
 import { assinaturaEfetiva } from '@/lib/vale-abono'
+import { chaveCaso } from '@/lib/caso-key'
 import type { MapaResumo, Role } from '@/types'
 
 interface ValesTableProps {
@@ -25,10 +26,11 @@ interface ValesTableProps {
   page: number
   loading: boolean
   onPageChange: (p: number) => void
-  // A tratativa é sempre por MAPA (o número do vale pode mudar — ver
-  // types/index.ts), então a seleção/clique na linha usa o mapa como chave.
+  // Caso = (mapa, unidade) — "mapa" sozinho pode coincidir entre unidades
+  // diferentes (ver lib/caso-key.ts), por isso sempre viaja em par.
   selectedMapa?: string | null
-  onSelectMapa: (mapa: string) => void
+  selectedUnidade?: string | null
+  onSelectMapa: (mapa: string, unidade: string) => void
   // Filtro pela coluna Título — um título de boleto agrupa vários
   // vales/mapas, então isso serve pra achar tudo que compõe um boleto.
   tituloFilter: string[]
@@ -46,9 +48,9 @@ interface ValesTableProps {
   // TituloFilterButton.tsx).
   unidadeEmFoco: string | null
   // Seleção pra exportação em massa pro Ginfo (ver lib/ginfo-export.ts e
-  // ValesPage.tsx) — por MAPA, mesma chave de sempre.
+  // ValesPage.tsx) — chaveada por (mapa, unidade), ver lib/caso-key.ts.
   selected: Set<string>
-  onToggleSelect: (mapa: string) => void
+  onToggleSelect: (mapa: string, unidade: string) => void
   onToggleSelectAll: () => void
 }
 
@@ -82,7 +84,7 @@ const COLS_BASE = 14
 const HEAD_CLS = 'text-center h-7 py-1'
 const CELL_CLS = 'py-1'
 
-export function ValesTable({ data, total, page, loading, onPageChange, selectedMapa, onSelectMapa, tituloFilter, onTituloFilterChange, acaoTpFilter, onAcaoTpFilterChange, acaoAmbevFilter, onAcaoAmbevFilterChange, caller, unidadeEmFoco, selected, onToggleSelect, onToggleSelectAll }: ValesTableProps) {
+export function ValesTable({ data, total, page, loading, onPageChange, selectedMapa, selectedUnidade, onSelectMapa, tituloFilter, onTituloFilterChange, acaoTpFilter, onAcaoTpFilterChange, acaoAmbevFilter, onAcaoAmbevFilterChange, caller, unidadeEmFoco, selected, onToggleSelect, onToggleSelectAll }: ValesTableProps) {
   const isAdmin = caller.role === 'admin'
   // Coluna Unidade só faz sentido quando a tela pode misturar mais de uma
   // (admin sempre; "unidade" só quando tem 2+ unidades liberadas — ver
@@ -90,7 +92,7 @@ export function ValesTable({ data, total, page, loading, onPageChange, selectedM
   const mostrarColunaUnidade = isAdmin || caller.unidades.length > 1
   const COLS = mostrarColunaUnidade ? COLS_BASE + 1 : COLS_BASE
   const totalPages = Math.ceil(total / PAGE_SIZE)
-  const todosVisiveisSelecionados = data.length > 0 && data.every(r => selected.has(r.mapa))
+  const todosVisiveisSelecionados = data.length > 0 && data.every(r => selected.has(chaveCaso(r.mapa, r.unidade)))
   const { tableElRef, bodyScrollRef, topScrollRef, scrollWidth, handleTopScroll, handleBodyScroll } = useMirroredScroll()
 
   // Placas cadastradas como freteiro (ver tela Cadastro) — busca só 1x (lista
@@ -181,8 +183,8 @@ export function ValesTable({ data, total, page, loading, onPageChange, selectedM
                   })
                   return (
                   <TableRow
-                    key={resumo.mapa}
-                    onClick={() => onSelectMapa(resumo.mapa)}
+                    key={chaveCaso(resumo.mapa, resumo.unidade)}
+                    onClick={() => onSelectMapa(resumo.mapa, resumo.unidade)}
                     title="Abrir tratativa deste mapa"
                     className={cn(
                       'cursor-pointer',
@@ -190,15 +192,15 @@ export function ValesTable({ data, total, page, loading, onPageChange, selectedM
                       parcial && 'bg-teal-50/70 hover:bg-teal-50 dark:bg-teal-950/20 dark:hover:bg-teal-950/30',
                       resumo.status === 'em_analise' && !totalAbonado && !parcial && 'bg-blue-50/70 hover:bg-blue-50 dark:bg-blue-950/20 dark:hover:bg-blue-950/30',
                       resumo.status === 'absorvido' && !totalAbonado && !parcial && 'bg-red-50/70 hover:bg-red-50 dark:bg-red-950/20 dark:hover:bg-red-950/30',
-                      resumo.mapa === selectedMapa && 'bg-primary/5 hover:bg-primary/10',
+                      resumo.mapa === selectedMapa && resumo.unidade === selectedUnidade && 'bg-primary/5 hover:bg-primary/10',
                     )}
                   >
                     <TableCell className={cn(CELL_CLS, 'w-8')}>
                       <input
                         type="checkbox"
                         className="h-3.5 w-3.5 accent-blue-600"
-                        checked={selected.has(resumo.mapa)}
-                        onChange={() => onToggleSelect(resumo.mapa)}
+                        checked={selected.has(chaveCaso(resumo.mapa, resumo.unidade))}
+                        onChange={() => onToggleSelect(resumo.mapa, resumo.unidade)}
                         onClick={e => e.stopPropagation()}
                       />
                     </TableCell>

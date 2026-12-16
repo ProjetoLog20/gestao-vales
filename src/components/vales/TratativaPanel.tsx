@@ -107,11 +107,12 @@ function PessoaField({ label, nome, codigo, corrigido, options, permiteLimpar, e
 
 interface TratativaPanelProps {
   mapa: string
+  unidade: string
   onClose: () => void
   onUpdated?: () => void
 }
 
-export function TratativaPanel({ mapa, onClose, onUpdated }: TratativaPanelProps) {
+export function TratativaPanel({ mapa, unidade, onClose, onUpdated }: TratativaPanelProps) {
   const { user } = useAuth()
   const { toast } = useToast()
 
@@ -168,13 +169,13 @@ export function TratativaPanel({ mapa, onClose, onUpdated }: TratativaPanelProps
   const itensScroll = useMirroredScroll()
 
   async function loadAbonoFuturo() {
-    const res = await fetchAbonoFuturoDetalhe(mapa)
+    const res = await fetchAbonoFuturoDetalhe(mapa, unidade)
     setAbonoFuturo(res?.abono ?? null)
   }
 
   async function loadLinhas() {
     setLoading(true)
-    const rows = await fetchMapaGroup(mapa)
+    const rows = await fetchMapaGroup(mapa, unidade)
     setLinhas(rows)
     setNovoStatus(rows[0]?.status ?? '')
     setLoading(false)
@@ -182,11 +183,11 @@ export function TratativaPanel({ mapa, onClose, onUpdated }: TratativaPanelProps
 
   async function loadHistorico() {
     setLoadingHist(true)
-    setHistorico(await fetchTratativas(mapa))
+    setHistorico(await fetchTratativas(mapa, unidade))
     setLoadingHist(false)
   }
 
-  useEffect(() => { loadLinhas(); loadHistorico(); loadAbonoFuturo() }, [mapa])
+  useEffect(() => { loadLinhas(); loadHistorico(); loadAbonoFuturo() }, [mapa, unidade])
 
   // Cadastro de colaboradores e de freteiros só precisa ser carregado uma
   // vez (não muda com o mapa selecionado).
@@ -197,7 +198,7 @@ export function TratativaPanel({ mapa, onClose, onUpdated }: TratativaPanelProps
     const colaborador = valor === LIMPAR ? null : colaboradores.find(c => c.matricula === valor) ?? null
     setSalvandoPessoa(true)
     try {
-      await corrigirPessoaVale(mapa, campo, colaborador)
+      await corrigirPessoaVale(mapa, unidade, campo, colaborador)
       setEditandoCampo(null)
       await loadLinhas()
       onUpdated?.()
@@ -208,7 +209,7 @@ export function TratativaPanel({ mapa, onClose, onUpdated }: TratativaPanelProps
   }
 
   async function handleRestaurarPessoa(campo: PessoaVeloCampo) {
-    await restaurarPessoaVale(mapa, campo)
+    await restaurarPessoaVale(mapa, unidade, campo)
     await loadLinhas()
     onUpdated?.()
     toast({ title: 'Proteção removida', description: 'Na próxima importação dessa planilha, esse campo volta a ser preenchido pelo valor da Ambev.' })
@@ -257,7 +258,7 @@ export function TratativaPanel({ mapa, onClose, onUpdated }: TratativaPanelProps
   async function handleSalvarAssinatura(valor: string) {
     setSalvandoAssinatura(true)
     try {
-      await registrarAssinatura(mapa, valor as Assinatura)
+      await registrarAssinatura(mapa, unidade, valor as Assinatura)
       setEditandoAssinatura(false)
       await loadLinhas()
       onUpdated?.()
@@ -271,7 +272,7 @@ export function TratativaPanel({ mapa, onClose, onUpdated }: TratativaPanelProps
     if (!principal) return
     setSalvandoGinfo(true)
     try {
-      await marcarGinfo(mapa, !principal.lancadoGinfo)
+      await marcarGinfo(mapa, unidade, !principal.lancadoGinfo)
       await loadLinhas()
       onUpdated?.()
       toast({ title: principal.lancadoGinfo ? 'Desmarcado como lançado no Ginfo' : 'Marcado como lançado no Ginfo' })
@@ -288,7 +289,7 @@ export function TratativaPanel({ mapa, onClose, onUpdated }: TratativaPanelProps
   async function handleSalvarObservacao() {
     setSalvandoObservacao(true)
     try {
-      await registrarObservacaoManual(mapa, observacaoEdit.trim() || null)
+      await registrarObservacaoManual(mapa, unidade, observacaoEdit.trim() || null)
       setEditandoObservacao(false)
       await loadLinhas()
       onUpdated?.()
@@ -301,7 +302,7 @@ export function TratativaPanel({ mapa, onClose, onUpdated }: TratativaPanelProps
   async function handleRestaurarObservacao() {
     setSalvandoObservacao(true)
     try {
-      await registrarObservacaoManual(mapa, null)
+      await registrarObservacaoManual(mapa, unidade, null)
       setEditandoObservacao(false)
       await loadLinhas()
       onUpdated?.()
@@ -319,13 +320,13 @@ export function TratativaPanel({ mapa, onClose, onUpdated }: TratativaPanelProps
       return
     }
     setSalvando(true)
-    await registrarTratativa(mapa, novoStatus, observacao, user?.email ?? null)
+    await registrarTratativa(mapa, unidade, novoStatus, observacao, user?.email ?? null)
     // "Abono Futuro" dispara o controle de saldo a recuperar (ver subpágina
     // Abono Futuro) — valor indevido parte do total a cobrar deste mapa
     // agora (editável depois, lá, se só parte for indevida). Idempotente no
     // backend: reclassificar um mapa que já tem um aberto não duplica.
     if (novoStatus === 'abono_futuro') {
-      await criarAbonoFuturo(mapa, totalACobrar, observacao.trim() || null, user?.email ?? null)
+      await criarAbonoFuturo(mapa, unidade, totalACobrar, observacao.trim() || null, user?.email ?? null)
     }
     setSalvando(false)
     setObservacao('')
@@ -604,7 +605,7 @@ export function TratativaPanel({ mapa, onClose, onUpdated }: TratativaPanelProps
               <span>{abonoFuturo.status === 'aberto' ? 'Aberto' : 'Encerrado'}</span>
             </div>
             <Button asChild variant="outline" size="sm" className="w-full mt-3 gap-2">
-              <Link to={`/vales/abono-futuro?mapa=${encodeURIComponent(mapa)}`}>
+              <Link to={`/vales/abono-futuro?mapa=${encodeURIComponent(mapa)}&unidade=${encodeURIComponent(unidade)}`}>
                 Gerenciar recuperação <ArrowUpRight className="h-3.5 w-3.5" />
               </Link>
             </Button>

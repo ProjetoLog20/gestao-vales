@@ -99,26 +99,26 @@ function construirLinhaExportacao(linhas: Vale[], placasFreteiro: Set<string>): 
 // como "lançado no Ginfo" (ver marcarGinfo em lib/db.ts) — é esse clique
 // que dispara a marcação; não existe uma confirmação manual separada depois
 // (mas dá pra corrigir à mão na tratativa, se precisar).
-export async function exportarValesParaGinfo(mapas: string[]): Promise<GinfoExportResultado> {
+export async function exportarValesParaGinfo(casos: { mapa: string; unidade: string }[]): Promise<GinfoExportResultado> {
   const freteiros = await fetchFreteiros()
   const placasFreteiro = new Set(freteiros.map(f => f.placa))
 
   const linhas: (string | number)[][] = [GINFO_HEADERS]
-  const mapasExportados: string[] = []
+  const mapasExportados: { mapa: string; unidade: string }[] = []
   const mapasIgnoradosAbonado: string[] = []
   const mapasIgnoradosFreteiro: string[] = []
 
-  for (const mapa of mapas) {
-    const itens = await fetchMapaGroup(mapa)
-    if (itens.length === 0) { mapasIgnoradosAbonado.push(mapa); continue }
+  for (const caso of casos) {
+    const itens = await fetchMapaGroup(caso.mapa, caso.unidade)
+    if (itens.length === 0) { mapasIgnoradosAbonado.push(caso.mapa); continue }
 
     const resultado = construirLinhaExportacao(itens, placasFreteiro)
     if ('motivo' in resultado) {
-      (resultado.motivo === 'freteiro' ? mapasIgnoradosFreteiro : mapasIgnoradosAbonado).push(mapa)
+      (resultado.motivo === 'freteiro' ? mapasIgnoradosFreteiro : mapasIgnoradosAbonado).push(caso.mapa)
       continue
     }
     linhas.push(resultado.linha)
-    mapasExportados.push(mapa)
+    mapasExportados.push(caso)
   }
 
   if (mapasExportados.length > 0) {
@@ -127,8 +127,8 @@ export async function exportarValesParaGinfo(mapas: string[]): Promise<GinfoExpo
     XLSX.utils.book_append_sheet(wb, ws, 'VALES')
     XLSX.writeFile(wb, `ginfo_vales_${hojeISO()}.xlsx`)
 
-    await Promise.all(mapasExportados.map(mapa => marcarGinfo(mapa, true)))
+    await Promise.all(mapasExportados.map(caso => marcarGinfo(caso.mapa, caso.unidade, true)))
   }
 
-  return { mapasExportados, mapasIgnoradosAbonado, mapasIgnoradosFreteiro }
+  return { mapasExportados: mapasExportados.map(c => c.mapa), mapasIgnoradosAbonado, mapasIgnoradosFreteiro }
 }

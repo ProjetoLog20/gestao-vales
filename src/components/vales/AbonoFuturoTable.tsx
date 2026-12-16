@@ -7,7 +7,10 @@ interface AbonoFuturoTableProps {
   data: AbonoFuturoResumo[]
   loading: boolean
   selectedMapa: string | null
-  onSelectMapa: (mapa: string) => void
+  selectedUnidade: string | null
+  // "mapa" sozinho não identifica um caso (ver lib/caso-key.ts) — sempre
+  // repassa a unidade da linha clicada junto.
+  onSelectMapa: (mapa: string, unidade: string) => void
 }
 
 const COLS = 10
@@ -20,7 +23,7 @@ function diasEmAberto(criadoEm: string): number {
   return diffDiasISO(criadoEm.split('T')[0], hojeISO())
 }
 
-export function AbonoFuturoTable({ data, loading, selectedMapa, onSelectMapa }: AbonoFuturoTableProps) {
+export function AbonoFuturoTable({ data, loading, selectedMapa, selectedUnidade, onSelectMapa }: AbonoFuturoTableProps) {
   return (
     <div className="rounded-md border bg-card">
       <Table>
@@ -58,9 +61,9 @@ export function AbonoFuturoTable({ data, loading, selectedMapa, onSelectMapa }: 
               : data.map(a => (
                 <TableRow
                   key={a.id}
-                  onClick={() => onSelectMapa(a.mapa)}
+                  onClick={() => onSelectMapa(a.mapa, a.unidade)}
                   title="Abrir detalhe deste abono futuro"
-                  className={cn('cursor-pointer', a.mapa === selectedMapa && 'bg-primary/5 hover:bg-primary/10')}
+                  className={cn('cursor-pointer', a.mapa === selectedMapa && a.unidade === selectedUnidade && 'bg-primary/5 hover:bg-primary/10')}
                 >
                   <TableCell className="font-mono text-xs">{a.mapa}</TableCell>
                   <TableCell className="font-mono text-xs">{a.vale ?? '—'}</TableCell>

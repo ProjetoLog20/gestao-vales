@@ -1,8 +1,8 @@
 import { Router } from 'express'
-import { db, transacao, type Consulta } from '../db.js'
+import { db, transacao } from '../db.js'
 import { rota, HttpError } from '../lib/rota.js'
 import { requireAuth, requireAdmin } from '../middleware/auth.js'
-import { assertUnidadeOwnership, assertPodeUsarUnidade, unidadeDoMapa, unidadeParaFiltro, condicaoUnidadeIn } from '../lib/autorizacao.js'
+import { assertUnidadeOwnership, assertPodeUsarUnidade, unidadeParaFiltro, condicaoUnidadeIn, condicaoCasosIn } from '../lib/autorizacao.js'
 import { valeFromRow } from '../lib/mapeamento.js'
 import type { ParsedVale, ValeStatus, Assinatura } from '../types.js'
 
@@ -38,11 +38,12 @@ function campoPessoa(valor: string): (typeof CAMPOS_PESSOA)[CampoPessoa] {
   return CAMPOS_PESSOA[valor as CampoPessoa]
 }
 
-// Confere que o mapa existe e é de uma unidade do caller.
-async function exigirMapaDoCaller(mapa: string, caller: Parameters<typeof assertUnidadeOwnership>[0], c: Consulta = db): Promise<string> {
-  const unidade = await unidadeDoMapa(mapa, c)
-  if (!unidade) throw new HttpError(404, 'Mapa não encontrado.')
-  assertUnidadeOwnership(caller, unidade)
+// "mapa" sozinho não identifica um caso — o número vem do Ambev/Promax e
+// pode se repetir em unidades diferentes (ex.: Camaçari e Beltrão com o
+// mesmo mapa). "unidade" vem sempre do cliente (que já tem o valor certo, via
+// MapaResumo) e é conferida contra o caller ANTES de qualquer consulta.
+function exigirUnidadeDoBody(unidade: unknown): string {
+  if (!unidade || typeof unidade !== 'string') throw new HttpError(400, 'Informe a unidade do mapa.')
   return unidade
 }
 
@@ -84,9 +85,12 @@ valesRouter.get('/', rota(async (req, res) => {
 }))
 
 // ── GET /api/vales/mapa/:mapa ────────────────────────────────────────────
+// `?unidade=` é obrigatório: "mapa" sozinho pode coincidir entre unidades
+// diferentes (ver exigirUnidadeDoBody acima).
 valesRouter.get('/mapa/:mapa', rota(async (req, res) => {
-  const rows = await db.all<ValeRow>('SELECT * FROM vales WHERE mapa = ? ORDER BY item_index', req.params.mapa)
-  if (rows.length > 0) assertUnidadeOwnership(req.caller!, rows[0].unidade)
+  const unidade = exigirUnidadeDoBody(req.query.unidade)
+  assertUnidadeOwnership(req.caller!, unidade)
+  const rows = await db.all<ValeRow>('SELECT * FROM vales WHERE mapa = ? AND unidade = ? ORDER BY item_index', req.params.mapa, unidade)
   res.json(rows.map(valeFromRow))
 }))
 
@@ -138,10 +142,10 @@ valesRouter.get('/ultimo-faturamento', rota(async (req, res) => {
 
 // ── PUT /api/vales/mapa/:mapa/assinatura ─────────────────────────────────
 valesRouter.put('/mapa/:mapa/assinatura', rota(async (req, res) => {
-  const { assinatura } = req.body as { assinatura: Assinatura }
+  const { assinatura, unidade } = req.body as { assinatura: Assinatura; unidade: string }
   if (!ASSINATURAS.includes(assinatura)) throw new HttpError(400, 'Assinatura inválida.')
-  await exigirMapaDoCaller(req.params.mapa, req.caller!)
-  await db.run('UPDATE vales SET assinatura = ? WHERE mapa = ?', assinatura, req.params.mapa)
+  assertUnidadeOwnership(req.caller!, exigirUnidadeDoBody(unidade))
+  await db.run('UPDATE vales SET assinatura = ? WHERE mapa = ? AND unidade = ?', assinatura, req.params.mapa, unidade)
   res.json({ ok: true })
 }))
 
@@ -150,22 +154,24 @@ valesRouter.put('/mapa/:mapa/assinatura', rota(async (req, res) => {
 valesRouter.put('/mapa/:mapa/pessoa/:campo', rota(async (req, res) => {
   const campo = campoPessoa(req.params.campo)
   const colaborador = req.body.colaborador as { nome: string; promax: string } | null
-  await exigirMapaDoCaller(req.params.mapa, req.caller!)
+  const unidade = exigirUnidadeDoBody(req.body.unidade)
+  assertUnidadeOwnership(req.caller!, unidade)
 
   const nome = colaborador?.nome.toUpperCase() ?? null
   const codigo = colaborador?.promax ?? null
   // motorista é NOT NULL: "limpar" vira texto vazio.
   const nomeGravado = campo.nome === 'motorista' ? (nome ?? '') : nome
-  await db.run(`UPDATE vales SET ${campo.nome} = ?, ${campo.codigo} = ?, ${campo.flag} = 1 WHERE mapa = ?`,
-    nomeGravado, codigo, req.params.mapa)
+  await db.run(`UPDATE vales SET ${campo.nome} = ?, ${campo.codigo} = ?, ${campo.flag} = 1 WHERE mapa = ? AND unidade = ?`,
+    nomeGravado, codigo, req.params.mapa, unidade)
   res.json({ ok: true })
 }))
 
 // ── DELETE /api/vales/mapa/:mapa/pessoa/:campo ───────────────────────────
 valesRouter.delete('/mapa/:mapa/pessoa/:campo', rota(async (req, res) => {
   const campo = campoPessoa(req.params.campo)
-  await exigirMapaDoCaller(req.params.mapa, req.caller!)
-  await db.run(`UPDATE vales SET ${campo.flag} = 0 WHERE mapa = ?`, req.params.mapa)
+  const unidade = exigirUnidadeDoBody(req.query.unidade)
+  assertUnidadeOwnership(req.caller!, unidade)
+  await db.run(`UPDATE vales SET ${campo.flag} = 0 WHERE mapa = ? AND unidade = ?`, req.params.mapa, unidade)
   res.json({ ok: true })
 }))
 
@@ -173,19 +179,19 @@ valesRouter.delete('/mapa/:mapa/pessoa/:campo', rota(async (req, res) => {
 // Marca/desmarca "já lançado no Ginfo" — automático ao exportar, mas também
 // editável à mão.
 valesRouter.put('/mapa/:mapa/ginfo', rota(async (req, res) => {
-  const { lancado } = req.body as { lancado: boolean }
-  await exigirMapaDoCaller(req.params.mapa, req.caller!)
-  await db.run('UPDATE vales SET lancado_ginfo = ?, lancado_ginfo_em = ? WHERE mapa = ?',
-    lancado ? 1 : 0, lancado ? new Date().toISOString() : null, req.params.mapa)
+  const { lancado, unidade } = req.body as { lancado: boolean; unidade: string }
+  assertUnidadeOwnership(req.caller!, exigirUnidadeDoBody(unidade))
+  await db.run('UPDATE vales SET lancado_ginfo = ?, lancado_ginfo_em = ? WHERE mapa = ? AND unidade = ?',
+    lancado ? 1 : 0, lancado ? new Date().toISOString() : null, req.params.mapa, unidade)
   res.json({ ok: true })
 }))
 
 // ── PUT /api/vales/mapa/:mapa/observacao ─────────────────────────────────
 // Observação manual pro export do Ginfo — null/vazio volta ao automático.
 valesRouter.put('/mapa/:mapa/observacao', rota(async (req, res) => {
-  const { observacao } = req.body as { observacao: string | null }
-  await exigirMapaDoCaller(req.params.mapa, req.caller!)
-  await db.run('UPDATE vales SET observacao_manual = ? WHERE mapa = ?', observacao?.trim() || null, req.params.mapa)
+  const { observacao, unidade } = req.body as { observacao: string | null; unidade: string }
+  assertUnidadeOwnership(req.caller!, exigirUnidadeDoBody(unidade))
+  await db.run('UPDATE vales SET observacao_manual = ? WHERE mapa = ? AND unidade = ?', observacao?.trim() || null, req.params.mapa, unidade)
   res.json({ ok: true })
 }))
 
@@ -196,9 +202,12 @@ valesRouter.put('/mapa/:mapa/observacao', rota(async (req, res) => {
 // planilha. A unidade é escolhida no front (ImportacaoPage.tsx), não lida da
 // planilha, e vale para todas as linhas do arquivo.
 //
-// O número do mapa identifica o mapa no sistema inteiro: se algum mapa da
-// planilha já existe em OUTRA unidade, a importação inteira é recusada —
-// senão o mapa da outra unidade seria apagado e regravado nesta.
+// O número do mapa vem do Ambev/Promax e PODE se repetir em unidades
+// diferentes (ex.: o mesmo mapa em Camaçari e em Beltrão) — não é um
+// impeditivo nem um erro: são casos distintos. Por isso o "mapa que já
+// existia" considerado aqui é sempre o par (mapa, unidade) — nunca o mapa
+// isolado — senão reimportar um mapa que coincide com o de outra unidade
+// apagaria e roubaria as linhas dela.
 const COLUNAS_INSERT = [
   'vale', 'unidade', 'status', 'assinatura', 'data', 'emissao_vale', 'mapa', 'placa',
   'motorista', 'cod_motorista', 'ajudante1', 'cod_ajudante1', 'ajudante2', 'cod_ajudante2',
@@ -233,19 +242,12 @@ valesRouter.post('/import', rota(async (req, res) => {
   const agora = new Date().toISOString()
 
   const resultado = await transacao(async t => {
-    // Estado anterior de cada mapa que já existe (1ª linha basta: status,
-    // assinatura e flags são iguais em todas as linhas do mapa).
+    // Estado anterior de cada mapa que já existe NESTA unidade (1ª linha
+    // basta: status, assinatura e flags são iguais em todas as linhas do
+    // mapa). Escopado por unidade de propósito — um mapa com o mesmo número
+    // em outra unidade é um caso totalmente à parte, nunca tratado aqui.
     const anteriores = await t.all<ValeRow>(
-      'SELECT DISTINCT ON (mapa) * FROM vales WHERE mapa = ANY(?) ORDER BY mapa, item_index', mapas)
-
-    const deOutraUnidade = anteriores.filter(a => a.unidade !== unidade)
-    if (deOutraUnidade.length > 0) {
-      const exemplos = deOutraUnidade.slice(0, 5).map(a => `${a.mapa} (${a.unidade})`).join(', ')
-      const resto = deOutraUnidade.length > 5 ? ` e mais ${deOutraUnidade.length - 5}` : ''
-      throw new HttpError(409,
-        `${deOutraUnidade.length} mapa(s) desta planilha já pertencem a outra unidade: ${exemplos}${resto}. ` +
-        'Confira se a unidade escolhida está certa. Nada foi importado.')
-    }
+      'SELECT DISTINCT ON (mapa) * FROM vales WHERE mapa = ANY(?) AND unidade = ? ORDER BY mapa, item_index', mapas, unidade)
     const anteriorPorMapa = new Map(anteriores.map(a => [a.mapa, a]))
 
     const importacao = await t.get<{ id: number }>(
@@ -253,7 +255,9 @@ valesRouter.post('/import', rota(async (req, res) => {
       arquivoNome, linhas.length, ignoradas, agora, req.caller!.email)
     const importacaoId = importacao!.id
 
-    await t.run('DELETE FROM vales WHERE mapa = ANY(?)', mapas)
+    // Só apaga as linhas dessa MESMA unidade — um mapa igual em outra
+    // unidade não é tocado (ver comentário acima).
+    await t.run('DELETE FROM vales WHERE mapa = ANY(?) AND unidade = ?', mapas, unidade)
 
     const registros: (string | number | null)[][] = []
     for (const [mapa, novasLinhas] of porMapa) {
@@ -301,20 +305,24 @@ valesRouter.post('/import', rota(async (req, res) => {
 }))
 
 // ── DELETE /api/vales ─────────────────────────────────────────────────────
-// Apaga vales — por período (coluna "Data") OU pela lista de mapas marcados
-// na tabela (`mapasSelecionados`). Admin only; unidade é opcional no modo
-// período (sem ela, apaga o período em TODAS as unidades). Arrasta junto
-// tratativas/abonos futuros (pelo mapa) e notas de débito (pelo título).
+// Apaga vales — por período (coluna "Data") OU pela lista de casos marcados
+// na tabela (`casosSelecionados`, pares mapa+unidade — ver condicaoCasosIn:
+// "mapa" sozinho pode coincidir entre unidades diferentes). Admin only;
+// unidade é opcional no modo período (sem ela, apaga o período em TODAS as
+// unidades). Arrasta junto tratativas/abonos futuros (pelo par mapa+unidade)
+// e notas de débito (pelo título).
 valesRouter.delete('/', requireAdmin, rota(async (req, res) => {
-  const { dateFrom, dateTo, unidade, incluirSemData, mapasSelecionados } = req.body as {
-    dateFrom?: string; dateTo?: string; unidade?: string; incluirSemData?: boolean; mapasSelecionados?: string[]
+  const { dateFrom, dateTo, unidade, incluirSemData, casosSelecionados } = req.body as {
+    dateFrom?: string; dateTo?: string; unidade?: string; incluirSemData?: boolean
+    casosSelecionados?: { mapa: string; unidade: string }[]
   }
 
   let where: string
-  let params: (string | string[])[]
-  if (mapasSelecionados && mapasSelecionados.length > 0) {
-    where = 'WHERE mapa = ANY(?)'
-    params = [mapasSelecionados.map(String)]
+  let params: string[]
+  if (casosSelecionados && casosSelecionados.length > 0) {
+    const cond = condicaoCasosIn(casosSelecionados)
+    where = `WHERE ${cond.sql}`
+    params = cond.params
   } else {
     if (!dateFrom || !dateTo) throw new HttpError(400, 'Informe o período (de/até) ou selecione os vales na tabela.')
     // "data >= ? AND data <= ?" nunca bate com NULL — vale sem Data só é
@@ -329,17 +337,26 @@ valesRouter.delete('/', requireAdmin, rota(async (req, res) => {
   }
 
   const resultado = await transacao(async t => {
-    const mapas = (await t.all<{ mapa: string }>(`SELECT DISTINCT mapa FROM vales ${where}`, ...params)).map(r => r.mapa)
+    const casos = await t.all<{ mapa: string; unidade: string }>(`SELECT DISTINCT mapa, unidade FROM vales ${where}`, ...params)
     const titulos = (await t.all<{ titulo: string }>(`SELECT DISTINCT titulo FROM vales ${where} AND titulo IS NOT NULL`, ...params)).map(r => r.titulo)
 
     const vales = await t.run(`DELETE FROM vales ${where}`, ...params)
     // Só apaga o que ficou sem nenhum vale: um título (boleto) tem vários
     // mapas, e apagar alguns deles não pode desfazer o fechamento da Nota
-    // de Débito do título inteiro.
-    const tratativas = mapas.length > 0 ? await t.run(
-      'DELETE FROM tratativas x WHERE x.mapa = ANY(?) AND NOT EXISTS (SELECT 1 FROM vales v WHERE v.mapa = x.mapa)', mapas) : 0
-    const abonosFuturos = mapas.length > 0 ? await t.run(
-      'DELETE FROM abonos_futuros x WHERE x.mapa = ANY(?) AND NOT EXISTS (SELECT 1 FROM vales v WHERE v.mapa = x.mapa)', mapas) : 0
+    // de Débito do título inteiro. Escopado por (mapa, unidade): um mapa que
+    // coincide em outra unidade (fora do escopo deste delete) não pode ter
+    // o histórico dela apagado por engano.
+    let tratativas = 0
+    let abonosFuturos = 0
+    if (casos.length > 0) {
+      const cond = condicaoCasosIn(casos)
+      tratativas = await t.run(
+        `DELETE FROM tratativas x WHERE (${cond.sql}) AND NOT EXISTS (SELECT 1 FROM vales v WHERE v.mapa = x.mapa AND v.unidade = x.unidade)`,
+        ...cond.params)
+      abonosFuturos = await t.run(
+        `DELETE FROM abonos_futuros x WHERE (${cond.sql}) AND NOT EXISTS (SELECT 1 FROM vales v WHERE v.mapa = x.mapa AND v.unidade = x.unidade)`,
+        ...cond.params)
+    }
     const notasDebito = titulos.length > 0 ? await t.run(
       'DELETE FROM notas_debito x WHERE x.titulo = ANY(?) AND NOT EXISTS (SELECT 1 FROM vales v WHERE v.titulo = x.titulo)', titulos) : 0
     return { vales, tratativas, abonosFuturos, notasDebito }

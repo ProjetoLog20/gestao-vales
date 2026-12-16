@@ -1,4 +1,4 @@
-import { db, type Consulta } from '../db.js'
+import { db } from '../db.js'
 import { HttpError } from './rota.js'
 import type { Caller } from '../types.js'
 
@@ -24,13 +24,6 @@ export function assertPodeUsarUnidade(caller: Caller, unidade: string, mensagem 
   if (caller.role !== 'admin' && !caller.unidades.includes(unidade)) throw new HttpError(403, mensagem)
 }
 
-// Unidade dona de um mapa (todas as linhas do mapa têm a mesma) — undefined
-// se o mapa não existe.
-export async function unidadeDoMapa(mapa: string, c: Consulta = db): Promise<string | undefined> {
-  const row = await c.get<{ unidade: string }>('SELECT unidade FROM vales WHERE mapa = ? LIMIT 1', mapa)
-  return row?.unidade
-}
-
 // Idem, mas pra decidir o WHERE de uma LISTAGEM: admin não restringe,
 // "unidade" só pode listar as PRÓPRIAS — devolve a lista, ou null se não
 // deve restringir (admin).
@@ -44,4 +37,18 @@ export function unidadeParaFiltro(caller: Caller): string[] | null {
 export function condicaoUnidadeIn(unidades: string[]): { sql: string; params: string[] } {
   if (unidades.length === 0) return { sql: '1 = 0', params: [] }
   return { sql: `unidade IN (${unidades.map(() => '?').join(',')})`, params: unidades }
+}
+
+// "mapa" sozinho NÃO é identificador único de um caso — o número é atribuído
+// pelo Ambev/Promax e pode se repetir em unidades diferentes (ex.: Camaçari e
+// Beltrão com o mesmo mapa). A chave real é o par (mapa, unidade). Isso monta
+// a condição "(mapa = ? AND unidade = ?) OR (...)" pra operações em lote
+// (exportar Ginfo, tratativa em lote, apagar selecionados) que recebem uma
+// lista de casos — nunca usar só "mapa IN (...)"/"mapa = ANY(...)" nesses
+// pontos.
+export function condicaoCasosIn(casos: { mapa: string; unidade: string }[]): { sql: string; params: string[] } {
+  if (casos.length === 0) return { sql: '1 = 0', params: [] }
+  const sql = casos.map(() => '(mapa = ? AND unidade = ?)').join(' OR ')
+  const params = casos.flatMap(c => [c.mapa, c.unidade])
+  return { sql, params }
 }

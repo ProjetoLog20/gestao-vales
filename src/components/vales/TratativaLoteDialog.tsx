@@ -27,7 +27,7 @@ const ASSINATURA_OPCOES_LOTE = ASSINATURA_OPTIONS.filter(o => o.value !== 'na')
 interface TratativaLoteDialogProps {
   open: boolean
   onOpenChange: (open: boolean) => void
-  mapas: string[]
+  casos: { mapa: string; unidade: string }[]
   onAplicado: () => void
 }
 
@@ -35,7 +35,7 @@ interface TratativaLoteDialogProps {
 // (mesma seleção usada pra exportar pro Ginfo — ver ValesPage.tsx). Status e
 // Assinatura são independentes: dá pra mudar só um dos dois, deixando o
 // outro em "Não alterar".
-export function TratativaLoteDialog({ open, onOpenChange, mapas, onAplicado }: TratativaLoteDialogProps) {
+export function TratativaLoteDialog({ open, onOpenChange, casos, onAplicado }: TratativaLoteDialogProps) {
   const { user } = useAuth()
   const { toast } = useToast()
   const [status, setStatus] = useState<string>(NAO_ALTERAR)
@@ -57,7 +57,7 @@ export function TratativaLoteDialog({ open, onOpenChange, mapas, onAplicado }: T
     if (nadaEscolhido) return
     setAplicando(true)
     try {
-      const resultado = await aplicarTratativaEmLote(mapas, statusEscolhido, assinaturaEscolhida, observacao, user?.email ?? null)
+      const resultado = await aplicarTratativaEmLote(casos, statusEscolhido, assinaturaEscolhida, observacao, user?.email ?? null)
       limpar()
       onOpenChange(false)
       onAplicado()
@@ -80,7 +80,7 @@ export function TratativaLoteDialog({ open, onOpenChange, mapas, onAplicado }: T
           <div>
             <h2 className="text-lg font-semibold">Tratativa em massa</h2>
             <p className="text-sm text-muted-foreground mt-1">
-              Aplica em {mapas.length} mapa{mapas.length !== 1 ? 's' : ''} selecionado{mapas.length !== 1 ? 's' : ''}. Deixe em "Não alterar" o que não quiser mexer.
+              Aplica em {casos.length} mapa{casos.length !== 1 ? 's' : ''} selecionado{casos.length !== 1 ? 's' : ''}. Deixe em "Não alterar" o que não quiser mexer.
             </p>
           </div>
 
@@ -117,7 +117,7 @@ export function TratativaLoteDialog({ open, onOpenChange, mapas, onAplicado }: T
           )}
 
           <Button onClick={handleAplicar} disabled={nadaEscolhido || aplicando} className="w-full">
-            {aplicando ? 'Aplicando...' : `Aplicar em ${mapas.length} mapa${mapas.length !== 1 ? 's' : ''}`}
+            {aplicando ? 'Aplicando...' : `Aplicar em ${casos.length} mapa${casos.length !== 1 ? 's' : ''}`}
           </Button>
         </div>
       </DialogContent>
